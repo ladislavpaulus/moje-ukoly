@@ -1,0 +1,32 @@
+name: Upomínky
+
+on:
+  schedule:
+    - cron: '*/15 * * * *'
+  workflow_dispatch:
+
+concurrency:
+  group: upominky
+  cancel-in-progress: false
+
+jobs:
+  odeslat:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Instalace
+        working-directory: scripts
+        run: |
+          npm install --no-audit --no-fund
+          cp ../app/logic.js ./logic.mjs
+      - name: Odeslání upomínek
+        working-directory: scripts
+        run: node reminders.mjs
+        env:
+          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+          FAMILY_ID: ${{ vars.FAMILY_ID || 'rodina' }}
+          APP_URL: ${{ vars.APP_URL }}
