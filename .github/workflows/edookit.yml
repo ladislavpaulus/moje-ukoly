@@ -1,0 +1,36 @@
+name: Edookit
+
+# Mezi 12. a 18. hodinou každou hodinu (časy v UTC: v zimě běží ve 12.23-17.23, v létě ve 13.23-18.23 našeho času)
+on:
+  schedule:
+    - cron: '23 11-16 * * *'
+  workflow_dispatch:
+
+concurrency:
+  group: edookit
+  cancel-in-progress: false
+
+jobs:
+  synchronizace:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Instalace
+        run: |
+          pip install --quiet firebase-admin==6.6.0
+          # neoficiální klient Edookitu, pevně na ověřené verzi
+          pip install --quiet "pyedookit @ git+https://github.com/TFoxik/pyedookit@d3467ebf0512ae8d4c1c1c7b6834f3b7024e2af8"
+      - name: Synchronizace úkolů, písemek a rozvrhu
+        run: python scripts/edookit_sync.py
+        env:
+          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+          EDOOKIT_EMAIL: ${{ secrets.EDOOKIT_EMAIL }}
+          EDOOKIT_PASSWORD: ${{ secrets.EDOOKIT_PASSWORD }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          EDOOKIT_SCHOOL: ${{ vars.EDOOKIT_SCHOOL || 'zsslovanak' }}
+          FAMILY_ID: ${{ vars.FAMILY_ID || 'rodina' }}
