@@ -399,7 +399,10 @@ async function createFirebaseStore(cfg, onChange) {
     async logout() { await signOut(auth); },
     async resetPassword(email) { await sendPasswordResetEmail(auth, email.trim()); },
     async saveFamily(members) {
+      const first = state.famState !== 'ok';
       await setDoc(fam, { members, emails: members.map(m => m.email.toLowerCase()) }, { merge: true });
+      // Při prvním založení rodiny dosavadní odběry dat skončily chybou přístupu (účet ještě nebyl členem): připojit znovu.
+      if (first) { unsubs.forEach(u => u()); unsubs = []; state.famState = 'loading'; emit(); subscribeAll(); }
     },
     async saveSettings(st) { await setDoc(fam, { settings: st }, { merge: true }); },
     async savePrefs(id, p) { await updateDoc(fam, { [`prefs.${id}`]: p }); },

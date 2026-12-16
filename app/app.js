@@ -237,9 +237,12 @@ function bindFamilyForm(container, onSaved) {
     if (!list.some(m => m.role === 'rodic')) { err.textContent = 'Aspoň jeden člen musí být rodič.'; return; }
     if (new Set(list.map(m => m.email)).size !== list.length) { err.textContent = 'E-maily se nesmí opakovat.'; return; }
     if (S.user && !list.some(m => m.email === S.user.email.toLowerCase())) { err.textContent = 'Mezi členy musí být i tvůj e-mail (' + S.user.email + ').'; return; }
+    const btn = container.querySelector('#famForm button[type=submit]');
+    const label = btn.textContent;
+    btn.disabled = true; btn.textContent = 'Ukládám...';
     try { await store.saveFamily(list); onSaved && onSaved(); } catch (x) {
-      err.textContent = 'Uložení se nepovedlo. Pokud rodina už existuje, tvůj účet do ní nepatří.';
-    }
+      err.textContent = 'Uložení se nepovedlo. Pokud rodina už existuje, tvůj účet do ní nepatří. (' + (x && x.code ? x.code : x) + ')';
+    } finally { btn.disabled = false; btn.textContent = label; }
   };
 }
 function setupHtml() {
