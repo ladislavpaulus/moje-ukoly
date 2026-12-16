@@ -150,7 +150,9 @@ AI_PROMPTS = {
     "ukol": ("Zkrať zadání domácího úkolu ze základní školy na stručný popis toho, co je potřeba udělat, "
              "nejvýš 8 slov, česky, bez termínu odevzdání, bez data a času, bez úvodních slov, bez uvozovek a bez tečky na konci. "
              "Příklad: ze zadání 'Vypracujte v programu Alf - Gravitační síla - nejpozději do 5.1. 2027, do 23:59.' "
-             "vznikne 'Gravitační síla v programu Alf'. Odpověz jen tím popisem."),
+             "vznikne 'Gravitační síla v programu Alf'. Když zadání jen odkazuje jinam (Teams, web, učebnice), "
+             "uveď kde a co, např. 'Zadání v Teams' nebo 'Severní Amerika - doplnit text online'. "
+             "Podtržítka a technické názvy souborů přepiš do běžné češtiny. Odpověz jen tím popisem."),
     "pisemka": ("Z popisu písemky nebo zkoušení ze základní školy vypiš jen téma (učivo), nejvýš 8 slov, česky, "
                 "bez data, času a pořadového čísla písemky, bez uvozovek a bez tečky na konci. "
                 "Pokud téma v textu není (např. jen '2. písemná práce' nebo informace o otázkách), odpověz přesně slovem NIC."),
@@ -435,7 +437,7 @@ async def main() -> int:
         raise
 
     today = datetime.now(TZ).date()
-    found_names, created, updated, removed = [], 0, 0, 0
+    found_names, created, updated, removed, done_marked = [], 0, 0, 0, 0
     try:
         timetable = await timetable_ahead(client.session, today, [n.split()[0] for n, _ in students])
     except Exception as err:  # noqa: BLE001
@@ -496,8 +498,25 @@ async def main() -> int:
         tasks = fam.collection("tasks")
         existing = {s.id: s for s in tasks.where("source", "==", SOURCE).where("assigneeId", "==", member_id).stream()}
         batch = db.batch()
+        now_ms = int(datetime.now(TZ).timestamp() * 1000)
         for tid, w in wanted.items():
             snap = existing.get(tid)
+            if w.get("edookitDone"):  # v Edookitu už označeno jako hotové
+                if snap is not None and not snap.to_dict().get("done"):
+                    cur = snap.to_dict()
+                    batch.update(tasks.document(tid), {"done": True, "doneAt": now_ms, "edookitDone": True})
+                    batch.set(fam.collection("completions").document(f"edk_done_{tid}"), {
+                        "kind": "done", "taskId": tid, "title": cur.get("title"), "memberId": member_id,
+                        "byId": member_id, "assigneeId": member_id, "points": 0, "help": None,
+                        "noPenalty": True, "source": SOURCE, "autoDone": True,
+                        "dueAt": cur.get("dueAt"), "doneAt": now_ms, "onTime": now_ms <= (cur.get("dueAt") or 0),
+                        "prev": {"dueAt": cur.get("dueAt"), "assigneeId": member_id, "done": False,
+                                 "remindAt": cur.get("remindAt")},
+                        "next": {"dueAt": cur.get("dueAt"), "assigneeId": member_id, "done": True},
+                        "awards": {},
+                    })
+                    done_marked += 1
+                continue  # hotové v Edookitu nově nezakládat
             if w.get("note") is None:  # shrnutí zadání: jen u nového nebo změněného zadání
                 cur0 = snap.to_dict() if snap is not None else {}
                 if cur0.get("edookitSrc") == w["src"] and "note" in cur0:
@@ -549,8 +568,9 @@ async def main() -> int:
 
     fam.update({"edookitStudents": found_names,
                 "edookitStatus": {"ok": True, "at": firestore.SERVER_TIMESTAMP, "error": None,
-                                  "created": created, "updated": updated, "removed": removed}})
-    print(f"Hotovo. Žáci: {', '.join(found_names) or '-'}. Nové: {created}, změněné: {updated}, smazané: {removed}. "
+                                  "created": created, "updated": updated, "removed": removed,
+                                  "doneMarked": done_marked}})
+    print(f"Hotovo. Žáci: {', '.join(found_names) or '-'}. Nové: {created}, změněné: {updated}, smazané: {removed}, hotové z Edookitu: {done_marked}. "
           f"Shrnutí přes AI: {_ai_used}.")
     return 0
 
