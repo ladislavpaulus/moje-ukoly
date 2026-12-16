@@ -1,0 +1,26 @@
+rules_version = '2';
+// Přístup mají jen přihlášení uživatelé, jejichž e-mail je mezi členy rodiny.
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function myEmail() {
+      return request.auth.token.email.lower();
+    }
+    function isMember(f) {
+      return request.auth != null &&
+        myEmail() in get(/databases/$(database)/documents/families/$(f)).data.emails;
+    }
+
+    match /families/{f} {
+      allow read: if isMember(f);
+      // Založení rodiny při prvním přihlášení - zakladatel musí být mezi členy.
+      allow create: if request.auth != null && myEmail() in request.resource.data.emails;
+      allow update: if isMember(f) && myEmail() in request.resource.data.emails;
+      allow delete: if false;
+    }
+
+    // Kolekce "secret" (uložené přihlášení do Edookitu) je jen pro skripty na serveru.
+    match /families/{f}/{coll}/{doc} {
+      allow read, write: if isMember(f) && coll != 'secret';
+    }
+  }
+}
