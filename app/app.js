@@ -393,7 +393,8 @@ function viewMine() {
     </div>`;
   const pendHtml = pend.length ? `<section><h2 class="late">K vyřízení<span class="count">${pend.length}</span></h2><div class="plist card flush">${pend.map(pendingRow).join('')}</div></section>` : '';
   const install = installPrompt ? `<div class="banner">${icon('download')}<span>Přidej si aplikaci na plochu telefonu.</span><button class="btn small primary" data-action="install">Instalovat</button></div>` : '';
-  return hero + absenceBanner() + install + pendHtml + groupHtml(mine, emptyState('Nemáš žádné úkoly', 'Užij si volno.'), false);
+  const orphB = isParent() && orphanMembers().length ? `<div class="banner warnb" data-action="view" data-v="nastaveni">${icon('alert')}<span>Některé úkoly nemají člena rodiny. Oprav je v Nastavení.</span>${icon('right')}</div>` : '';
+  return hero + orphB + absenceBanner() + install + pendHtml + groupHtml(mine, emptyState('Nemáš žádné úkoly', 'Užij si volno.'), false);
 }
 
 function viewAll() {
@@ -612,7 +613,9 @@ function viewSettings() {
   const mp = myPrefs();
   const extra = (st.extraOff || []).slice().sort((a, b) => (a.from || '').localeCompare(b.from || ''));
   const okres = st.okres || 'Brno-město';
+  const orph = parent ? orphanMembers() : [];
   return `<section class="card profile">${avatar(m, 'lg')}<div><b>${esc(m.name)}</b><span>${esc(m.email)} · ${m.role === 'rodic' ? 'rodič' : 'dítě'}</span></div></section>
+    ${orph.length ? orphanHtml(orph) : ''}
     ${S.mode === 'demo' ? `<section class="card"><h3 class="ch">Ukázkový režim</h3><p class="hint">Data jsou jen v tomto prohlížeči. Vyzkoušej, jak aplikaci vidí ostatní:</p>
         <div class="chips">${S.members.map(x => `<button class="chip ${x.id === m.id ? 'on' : ''}" style="--c:${esc(x.color)}" data-action="switch" data-id="${esc(x.id)}">${esc(x.name)}</button>`).join('')}</div>
         <button class="btn small ghost" data-action="demoreset">${icon('undo')}Obnovit ukázková data</button></section>` : ''}
@@ -649,7 +652,48 @@ function viewSettings() {
     ${parent ? `<section class="card"><h3 class="ch">${icon('users')}Členové rodiny</h3>${S.members.map(x => `<div class="brow">${avatar(x, 'sm')}<span>${esc(x.name)}</span><small>${x.role === 'rodic' ? 'rodič' : 'dítě'}</small></div>`).join('')}
       <button class="btn ghost" data-action="family">Upravit členy a fotky</button></section>` : ''}
     ${S.mode === 'firebase' ? `<button class="btn ghost wide" data-action="logout">${icon('logout')}Odhlásit</button>` : ''}
-    <p class="hint center-t">Moje úkoly · verze 1.9</p>`;
+    <p class="hint center-t">Moje úkoly · verze 1.9.1</p>`;
+}
+
+// ---------- oprava: záznamy se starými (neexistujícími) členy, např. po novém zadání rodiny
+const foldName = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
+function orphanMembers() {
+  if (S.mode !== 'firebase') return [];
+  const known = new Set((S.members || []).map(x => x.id));
+  const info = new Map();
+  const get = (id) => {
+    if (!id || typeof id !== 'string' || known.has(id) || id === ANYONE || id === 'edookit') return null;
+    if (!info.has(id)) info.set(id, { id, open: 0, done: 0, titles: [], students: new Set(), created: 0, resolved: 0, points: 0 });
+    return info.get(id);
+  };
+  const title = (o, t) => { if (t && o.titles.length < 4 && !o.titles.includes(t)) o.titles.push(t); };
+  (S.tasks || []).forEach(t => {
+    [t.assigneeId, ...(t.rotation || [])].forEach(id => { const o = get(id); if (o) { if (!t.done) o.open++; title(o, t.title); if (t.edookitStudent) o.students.add(t.edookitStudent); } });
+    const c = get(t.createdBy); if (c) c.created++;
+  });
+  (S.completions || []).forEach(c => {
+    const o = get(c.memberId); if (o) { o.done++; title(o, c.title); }
+    const by = get(c.byId); if (by && c.byId !== c.memberId) by.done++;
+  });
+  (S.redemptions || []).forEach(r => { get(r.memberId); const o = get(r.resolvedBy); if (o) o.resolved++; });
+  Object.entries(S.points || {}).forEach(([id, v]) => { const o = get(id); if (o) o.points += Number(v) || 0; });
+  Object.values((settings().edookit || {}).map || {}).forEach(get);
+  return [...info.values()].map(o => {
+    const st = [...o.students];
+    const guess = st.length ? (S.members.find(m => m.role === 'dite' && foldName(m.name).startsWith(foldName(st[0]).split(' ')[0]))
+      || S.members.find(m => m.role === 'dite' && foldName(st[0]).startsWith(foldName(m.name)))) : null;
+    return { ...o, students: st, guess: guess ? guess.id : '' };
+  });
+}
+
+function orphanHtml(list) {
+  return `<section class="card warn"><h3 class="ch">${icon('alert')}Záznamy bez člena rodiny</h3>
+    <p class="hint">Některé úkoly a body patří členům, kteří už v rodině nejsou (nejspíš po novém zadání rodiny). Přiřaď je současným členům a dej Opravit. Úkoly, historie i body se převedou.</p>
+    ${list.map((o, i) => `<div class="orph"><div class="om"><b>Neznámý člen ${i + 1}</b>
+      <span>${[o.students.length ? 'škola: ' + o.students.join(', ') : '', o.open ? `otevřených úkolů ${o.open}` : '', o.done ? `v historii ${o.done}` : '', o.points ? `body ${o.points}` : '', o.created ? `zakládal(a) úkoly ${o.created}×` : '', o.resolved ? 'vyřizoval(a) odměny' : ''].filter(Boolean).map(esc).join(' · ')}</span>
+      ${o.titles.length ? `<small>${o.titles.map(esc).join(', ')}</small>` : ''}</div>
+      <select class="orphsel" data-old="${esc(o.id)}"><option value="">Nevím / nechat</option>${S.members.map(m => `<option value="${esc(m.id)}" ${o.guess === m.id ? 'selected' : ''}>${esc(m.name)}</option>`).join('')}</select></div>`).join('')}
+    <button class="btn primary" data-action="orphfix">Opravit</button></section>`;
 }
 
 // Osobní nastavení upozornění (každý člen zvlášť; výchozí hodnoty z nastavení rodiny)
@@ -1142,6 +1186,19 @@ document.addEventListener('click', (e) => {
       break;
     }
     case 'histall': ui.histAll = true; render(); break;
+    case 'orphfix': {
+      const map = {};
+      document.querySelectorAll('.orphsel').forEach(sel => { if (sel.value) map[sel.dataset.old] = sel.value; });
+      const n = Object.keys(map).length;
+      if (!n) { toast('Vyber u neznámých členů, komu patří.'); break; }
+      const used = Object.values(map);
+      const dup = used.length !== new Set(used).size;
+      confirmModal(`Převést záznamy ${n} ${n === 1 ? 'neznámého člena' : 'neznámých členů'} na vybrané členy?${dup ? ' Pozor: dva neznámé převádíš na stejného člena.' : ''}`, 'Opravit', () => {
+        toast('Opravuji...', [], 20000);
+        store.remapMembers(map).then((k) => toast(`Hotovo, opraveno záznamů: ${k}.`)).catch(fail);
+      });
+      break;
+    }
     case 'later': ui.laterOpen = !ui.laterOpen; render(); break;
     case 'bonus': bonusForm(); break;
     case 'comp': { const c = S.completions.find(x => x.id === id); if (c) completionForm(c); break; }

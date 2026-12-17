@@ -17,6 +17,28 @@ export async function createStore(cfg, onChange) {
   return createLocalStore(onChange);
 }
 
+// Nahradí ID členů (hodnoty i klíče) podle mapy staré -> nové; při shodě klíčů čísla sečte (body), jinak ponechá nové.
+export function remapDeep(v, map) {
+  if (typeof v === 'string') return map[v] || v;
+  if (Array.isArray(v)) {
+    const out = v.map(x => remapDeep(x, map));
+    return out.every(x => typeof x === 'string') ? [...new Set(out)] : out;
+  }
+  if (v && typeof v === 'object' && v.constructor === Object) {
+    const out = {};
+    for (const [k, x] of Object.entries(v)) {
+      const nk = map[k] || k;
+      const nx = remapDeep(x, map);
+      if (nk in out) {
+        if (typeof out[nk] === 'number' && typeof nx === 'number') out[nk] += nx;
+        else if (!map[k]) out[nk] = nx;  // přednost má hodnota pod novým ID
+      } else out[nk] = nx;
+    }
+    return out;
+  }
+  return v;
+}
+
 // Mimořádné body od rodiče (za aktivitu, známky...), mohou být i záporné
 function bonusRecord(a) {
   return { kind: 'bonus', taskId: null, title: a.title, note: '', memberId: a.memberId, byId: a.byId, assigneeId: a.memberId,
@@ -337,6 +359,7 @@ async function createFirebaseStore(cfg, onChange) {
   const {
     initializeFirestore, persistentLocalCache, persistentMultipleTabManager, doc, collection,
     onSnapshot, setDoc, updateDoc, deleteDoc, writeBatch, query, where, increment, runTransaction,
+    getDocs, getDocFromServer,
   } = fs;
   const { getAuth, onAuthStateChanged, signInWithEmailAndPassword, signOut, sendPasswordResetEmail } = authMod;
 
@@ -372,6 +395,8 @@ async function createFirebaseStore(cfg, onChange) {
 
   function subscribeAll() {
     unsubs.push(onSnapshot(fam, (s) => {
+      // Prázdná místní mezipaměť (např. po smazání dat aplikace) neznamená, že rodina neexistuje: počkat na server.
+      if (!s.exists() && s.metadata.fromCache) return;
       const d = s.exists() ? s.data() : null;
       state.members = (d && d.members) || [];
       state.points = (d && d.points) || {};
@@ -414,9 +439,45 @@ async function createFirebaseStore(cfg, onChange) {
     async resetPassword(email) { await sendPasswordResetEmail(auth, email.trim()); },
     async saveFamily(members) {
       const first = state.famState !== 'ok';
+      if (first) {
+        // Pojistka: rodina už na serveru existuje, nepřepisovat ji novými členy.
+        let cur = null;
+        try { cur = await getDocFromServer(fam); } catch (e) { /* bez přístupu: rodina ještě není */ }
+        if (cur && cur.exists() && (cur.data().members || []).length) {
+          unsubs.forEach(u => u()); unsubs = []; state.famState = 'loading'; emit(); subscribeAll();
+          throw new Error('Rodina už je uložená, načítám ji ze serveru.');
+        }
+      }
       await setDoc(fam, { members, emails: members.map(m => m.email.toLowerCase()) }, { merge: true });
       // Při prvním založení rodiny dosavadní odběry dat skončily chybou přístupu (účet ještě nebyl členem): připojit znovu.
       if (first) { unsubs.forEach(u => u()); unsubs = []; state.famState = 'loading'; emit(); subscribeAll(); }
+    },
+    // Oprava: přepsat staré ID členů (z dat) na současné ve všech záznamech
+    async remapMembers(map) {
+      const ids = Object.keys(map).filter(k => map[k] && map[k] !== k);
+      if (!ids.length) return 0;
+      const conv = (v) => remapDeep(v, map);
+      let n = 0;
+      let b = writeBatch(db); let ops = 0;
+      const flush = async () => { if (ops) { await b.commit(); b = writeBatch(db); ops = 0; } };
+      for (const name of ['tasks', 'completions', 'redemptions', 'requests', 'devices']) {
+        const snap = await getDocs(col(name));
+        for (const d of snap.docs) {
+          const data = d.data();
+          const nd = conv(data);
+          if (JSON.stringify(nd) !== JSON.stringify(data)) { b.set(d.ref, nd); ops++; n++; if (ops >= 400) await flush(); }
+        }
+      }
+      await flush();
+      const f = (await getDocFromServer(fam)).data() || {};
+      const upd = {};
+      for (const k of ['points', 'prefs', 'settings', 'notifySent', 'lastDigest']) {
+        if (f[k] === undefined) continue;
+        const nv = conv(f[k]);
+        if (JSON.stringify(nv) !== JSON.stringify(f[k])) upd[k] = nv;
+      }
+      if (Object.keys(upd).length) await updateDoc(fam, upd);
+      return n;
     },
     async saveSettings(st) { await setDoc(fam, { settings: st }, { merge: true }); },
     async savePrefs(id, p) { await updateDoc(fam, { [`prefs.${id}`]: p }); },
