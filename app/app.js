@@ -332,19 +332,25 @@ function openTasks() {
 function groupHtml(list, emptyHtml, showWho) {
   if (!list.length) return emptyHtml;
   const t0 = startOfDay(Date.now());
-  const buckets = [['Po termínu', [], 'late'], ['Dnes', [], 'today'], ['Zítra', [], 'tomorrow'], ['Tento týden', [], 'week'], ['Později', [], 'later']];
+  const buckets = [['Po termínu', [], 'late'], ['Dnes', [], 'today'], ['Zítra', [], 'tomorrow'], ['Příštích 7 dní', [], 'week'], ['Později', [], 'later']];
   list.slice().sort((a, b) => a.dueAt - b.dueAt || a.title.localeCompare(b.title, 'cs')).forEach(t => {
     let i;
     if (t.dueAt < t0) i = 0;
     else if (t.dueAt < t0 + DAY) i = 1;
     else if (t.dueAt < t0 + 2 * DAY) i = 2;
-    else if (t.dueAt < t0 + 8 * DAY) i = 3;
+    else if (t.dueAt < t0 + 7 * DAY) i = 3;
     else i = 4;
     buckets[i][1].push(t);
   });
-  return buckets.filter(b => b[1].length).map(([title, items, cls]) =>
-    `<section class="grp ${cls}"><h2>${title}<span class="count">${items.length}</span></h2>
-      <div class="tlist">${items.map(t => taskCard(t, cls, showWho)).join('')}</div></section>`).join('');
+  return buckets.filter(b => b[1].length).map(([title, items, cls]) => {
+    if (cls === 'later') {  // vzdálené úkoly sbalené, rozbalí se klepnutím
+      const open = !!ui.laterOpen;
+      return `<section class="grp later ${open ? 'open' : ''}"><h2><button type="button" class="fold" data-action="later" aria-expanded="${open}">${title}<span class="count">${items.length}</span>${icon(open ? 'up' : 'down', 'fi')}</button></h2>
+        ${open ? `<div class="tlist">${items.map(t => taskCard(t, cls, showWho)).join('')}</div>` : ''}</section>`;
+    }
+    return `<section class="grp ${cls}"><h2>${title}<span class="count">${items.length}</span></h2>
+      <div class="tlist">${items.map(t => taskCard(t, cls, showWho)).join('')}</div></section>`;
+  }).join('');
 }
 
 function taskCard(t, group, showWho) {
@@ -354,7 +360,7 @@ function taskCard(t, group, showWho) {
   return `<article class="task ${late ? 'late' : ''}" data-action="open" data-id="${esc(t.id)}" style="--c:${esc(colorOf(t.assigneeId))}">
     <button class="check" data-action="done" data-id="${esc(t.id)}" aria-label="Označit jako hotové">${icon('check')}</button>
     <div class="tb"><div class="tt">${esc(t.title)}</div>
-      <div class="tm">${t.source === 'edookit' ? `<span class="school">${icon(t.edookitKind === 'aktovka' ? 'cal' : 'book')}${{ pisemka: 'písemka', aktovka: 'aktovka' }[t.edookitKind] || 'škola'}</span>` : ''}<span class="due">${icon('cal')}${esc(dueText(t.dueAt))}</span>${t.shifted ? `<span class="shf">${icon('clock')}posunuto (nepřítomnost)</span>` : ''}${t.substitute ? `<span class="shf">${icon('swap')}zástup za: ${esc(nameOf(t.origAssignee))}</span>` : ''}${req ? `<span class="reqd">${icon('clock')}${req.type === 'skip' ? 'žádost o zrušení' : `žádost o ${esc(dateText(req.toDue))}`}</span>` : ''}</div>
+      <div class="tm">${t.source === 'edookit' ? `<span class="school">${icon('book')}škola</span>` : ''}<span class="due">${icon('cal')}${esc(dueText(t.dueAt))}</span>${t.shifted ? `<span class="shf">${icon('clock')}posunuto (nepřítomnost)</span>` : ''}${(t.rotation || []).length > 1 ? `<span class="rot" title="Úkol se střídá" aria-label="Úkol se střídá">${icon('swap')}</span>` : ''}${t.substitute ? `<span class="shf">${icon('swap')}zástup za: ${esc(nameOf(t.origAssignee))}</span>` : ''}${req ? `<span class="reqd">${icon('clock')}${req.type === 'skip' ? 'žádost o zrušení' : `žádost o ${esc(dateText(req.toDue))}`}</span>` : ''}</div>
       ${t.note ? `<div class="tn">${esc(t.note)}</div>` : ''}</div>
     <div class="tr">${pts ? `<span class="pts">${icon('star')}${t.points}</span>` : ''}${showWho ? avatarOf(t.assigneeId, 'sm') : ''}</div>
   </article>`;
@@ -441,9 +447,10 @@ function viewOverview() {
       const total = Object.values(awardsOf(c)).reduce((a, v) => a + v, 0);
       const ht = helpText(c);
       return `<div class="hrow ${editable ? 'tap' : ''}" ${editable ? `data-action="comp" data-id="${esc(c.id)}"` : ''}>${avatarOf(c.memberId, 'sm')}
-        <div class="hmain"><div class="htitle">${esc(c.title)}${c.adhoc ? ' <span class="adhoc">mimo plán</span>' : ''}</div>
+        <div class="hmain"><div class="htitle">${esc(c.title)}${c.adhoc ? ' <span class="adhoc">mimo plán</span>' : ''}${c.kind === 'bonus' ? ' <span class="adhoc">body</span>' : ''}</div>
         <div class="hsub">${c.kind === 'penalty' ? `${esc(nameOf(c.memberId))} · <span class="lt">nesplněno v termínu</span>`
           : c.kind === 'skip' ? `${esc(nameOf(c.memberId))} · nebylo potřeba`
+          : c.kind === 'bonus' ? `${esc(nameOf(c.memberId))} · ${bonusVerb(c)} ${esc(nameOf(c.byId))}`
           : `${esc(nameOf(c.memberId))} ${prep(c.doneAt)} ${hm(c.doneAt)}${c.onTime ? '' : ' · <span class="lt">pozdě</span>'}`}${ht ? ` · ${esc(ht)}` : ''}${c.adjust && Object.keys(c.adjust).length ? ' · body upraveny' : ''}</div></div>
         ${total ? `<span class="pts ${total < 0 ? 'minus' : ''}">${icon('star')}${total > 0 ? total : '-' + Math.abs(total)}</span>` : ''}
         ${editable ? `<span class="chev">${icon('right')}</span>` : ''}</div>`;
@@ -475,7 +482,8 @@ function viewRewards() {
       <div class="bl"><span>Tvoje body</span><b>${bal}</b>${next ? `<small>Do odměny „${esc(next.title)}“ chybí ${next.cost - bal}</small>` : ''}</div>
       <div class="bi">${icon('star')}</div></div>` : '';
   return `${hero}
-    <section><h2>Body dětí</h2><div class="card flush">${board.map(x => `<div class="brow">${avatar(x)}<span>${esc(x.name)}</span><b>${balance(x.id)}</b></div>`).join('') || '<p class="hint">V rodině nejsou žádné děti.</p>'}</div></section>
+    <section><h2>Body dětí</h2><div class="card flush">${board.map(x => `<div class="brow">${avatar(x)}<span>${esc(x.name)}</span><b>${balance(x.id)}</b></div>`).join('') || '<p class="hint">V rodině nejsou žádné děti.</p>'}</div>
+      ${parent && board.length ? `<button class="btn ghost wide" data-action="bonus">${icon('star')}Udělit nebo strhnout body</button>` : ''}</section>
     ${pending.length ? `<section><h2 class="late">Čeká na předání<span class="count">${pending.length}</span></h2><div class="tlist">${pending.map(r => `
       <div class="rew"><span class="ric">${rewardIcon(r)}</span><div class="rmain"><b>${esc(r.title)}</b><span>${esc(nameOf(r.memberId))} · ${r.cost} bodů</span></div>
       ${parent ? `<div class="pact"><button class="btn small primary" data-action="give" data-id="${esc(r.id)}">Předáno</button><button class="btn small danger solid" data-action="reject" data-id="${esc(r.id)}">Zamítnout</button></div>`
@@ -641,7 +649,7 @@ function viewSettings() {
     ${parent ? `<section class="card"><h3 class="ch">${icon('users')}Členové rodiny</h3>${S.members.map(x => `<div class="brow">${avatar(x, 'sm')}<span>${esc(x.name)}</span><small>${x.role === 'rodic' ? 'rodič' : 'dítě'}</small></div>`).join('')}
       <button class="btn ghost" data-action="family">Upravit členy a fotky</button></section>` : ''}
     ${S.mode === 'firebase' ? `<button class="btn ghost wide" data-action="logout">${icon('logout')}Odhlásit</button>` : ''}
-    <p class="hint center-t">Moje úkoly · verze 1.8</p>`;
+    <p class="hint center-t">Moje úkoly · verze 1.9</p>`;
 }
 
 // Osobní nastavení upozornění (každý člen zvlášť; výchozí hodnoty z nastavení rodiny)
@@ -753,6 +761,51 @@ function sweep() {
   setTimeout(() => { try { const p = store.penaltySweep(); if (p && p.catch) p.catch(() => {}); } catch (e) { /* nevadí */ } }, 0);
 }
 
+// ---------------------------------------------------------------- mimořádné body od rodiče
+function bonusVerb(c) {
+  return (Number(c.points) || 0) < 0 ? byGender(c.byId, 'strhl', 'strhla') : byGender(c.byId, 'udělil', 'udělila');
+}
+
+function bonusForm() {
+  const ks = kids();
+  if (!ks.length) return;
+  openModal(`<form id="bonusForm"><h2>Udělit nebo strhnout body</h2>
+    <div class="fl"><span>Komu</span></div>
+    <div class="chips sel">${ks.map((x, i) => `<label class="chip" style="--c:${esc(x.color)}"><input type="radio" name="who" value="${esc(x.id)}" ${i === 0 ? 'checked' : ''}>${esc(x.name)}</label>`).join('')}</div>
+    <div class="fl"><span>Body</span></div>
+    <div class="stepper"><button type="button" class="icon-btn" data-bstep="-1" aria-label="Méně">${icon('minus')}</button>
+      <input type="number" name="points" min="-100" max="100" value="1" aria-label="Body"><button type="button" class="icon-btn" data-bstep="1" aria-label="Více">${icon('plus')}</button></div>
+    <p class="hint">Záporné číslo body strhne (např. -2).</p>
+    <div class="fl"><span>Za co</span></div>
+    <input type="text" name="title" maxlength="80" placeholder="Např. jednička z matematiky, pomoc sousedce" required>
+    <div class="fl"><span>Datum</span></div>
+    <input type="date" name="date" value="${ymd(Date.now())}" max="${ymd(Date.now())}">
+    <p class="err" id="bonusErr"></p>
+    <div class="actions"><button type="button" class="btn ghost" data-action="close">Zrušit</button><button class="btn primary" type="submit">Uložit</button></div></form>`, (sheet) => {
+    const f = sheet.querySelector('#bonusForm');
+    sheet.querySelectorAll('[data-bstep]').forEach(b => b.onclick = () => {
+      const inp = f.points;
+      inp.value = Math.min(100, Math.max(-100, (parseInt(inp.value, 10) || 0) + Number(b.dataset.bstep)));
+    });
+    f.onsubmit = (e) => {
+      e.preventDefault();
+      const points = parseInt(f.points.value, 10) || 0;
+      const title = f.title.value.trim();
+      if (!points) { sheet.querySelector('#bonusErr').textContent = 'Zadej počet bodů (kladný nebo záporný).'; return; }
+      if (!title) { sheet.querySelector('#bonusErr').textContent = 'Napiš, za co body jsou.'; return; }
+      let doneAt = Date.now();
+      if (f.date.value && f.date.value !== ymd(doneAt)) {
+        const [Y, M, D] = f.date.value.split('-').map(Number);
+        doneAt = new Date(Y, M - 1, D, 12, 0).getTime();
+      }
+      const memberId = f.querySelector('input[name=who]:checked').value;
+      closeModal();
+      store.addBonus({ title, memberId, byId: me().id, points, doneAt })
+        .then(() => toast(points > 0 ? `${nameOf(memberId)} +${points} b.` : `${nameOf(memberId)} ${points} b.`)).catch(fail);
+    };
+  });
+}
+
 // ---------------------------------------------------------------- splněný úkol: datum, pomoc, vrácení
 function completionForm(c) {
   const m = me();
@@ -760,7 +813,7 @@ function completionForm(c) {
   const owner = c.memberId === m.id && (c.kind || 'done') === 'done' && !c.adhoc;
   const task = (S.tasks || []).find(t => t.id === c.taskId);
   const kind = c.kind || 'done';
-  const undo = kind !== 'penalty' && (canUndo(c, task) && (parent || c.byId === m.id) || (c.adhoc && parent));
+  const undo = kind !== 'penalty' && (canUndo(c, task) && (parent || c.byId === m.id) || ((c.adhoc || kind === 'bonus') && parent));
   const base = baseAwards(c, isChild);
   const fin = awardsOf(c);
   const kidIds = [...new Set([c.memberId, ...((c.help && c.help.helpers) || []), ...Object.keys(fin)])].filter(isChild);
@@ -768,7 +821,7 @@ function completionForm(c) {
   const others = S.members.filter(x => x.id !== c.memberId);
   const ownerParent = !isChild(c.memberId);
   openModal(`<form id="compForm"><h2>${esc(c.title)}</h2>
-    <p class="hint">${esc(nameOf(c.memberId))} · termín ${esc(dateText(c.dueAt))} · ${kind === 'penalty' ? `<span class="lt">nesplněno v termínu (-${PENALTY_MISSED} b.)</span>` : kind === 'skip' ? 'nebylo potřeba' : `splněno ${esc(dateText(c.doneAt))} ${prep(c.doneAt)} ${hm(c.doneAt)}${c.onTime ? '' : ` <span class="lt">(pozdě, -${PENALTY_LATE} b.)</span>`}`}</p>
+    <p class="hint">${kind === 'bonus' ? `${esc(nameOf(c.memberId))} · ${esc(dateText(c.doneAt))} · ${bonusVerb(c)} ${esc(nameOf(c.byId))}` : `${esc(nameOf(c.memberId))} · termín ${esc(dateText(c.dueAt))} · ${kind === 'penalty' ? `<span class="lt">nesplněno v termínu (-${PENALTY_MISSED} b.)</span>` : kind === 'skip' ? 'nebylo potřeba' : `splněno ${esc(dateText(c.doneAt))} ${prep(c.doneAt)} ${hm(c.doneAt)}${c.onTime ? '' : ` <span class="lt">(pozdě, -${PENALTY_LATE} b.)</span>`}`}`}</p>
     ${parent && kind === 'done' && !c.adhoc ? `<div class="fl"><span>Datum splnění</span></div>
       <input type="date" name="date" value="${ymd(c.doneAt)}" max="${ymd(Date.now())}">
       <p class="hint">Když někdo zapomněl odškrtnout, nastav skutečný den. Splnění do dne termínu se počítá jako včas.</p>` : ''}
@@ -788,7 +841,7 @@ function completionForm(c) {
         <div class="stepper sm"><button type="button" class="icon-btn" data-bstep="-1" aria-label="Méně">${icon('minus')}</button><input type="number" min="-100" max="100" value="${fin[id] || 0}" aria-label="Body"><button type="button" class="icon-btn" data-bstep="1" aria-label="Více">${icon('plus')}</button></div></div>`).join('')}</div>
       <p class="hint">Např. zrušení srážky: nastav body na 0. Změna pomoci nebo data splnění body přepočítá.</p>` : ''}
     <p class="err" id="compErr"></p>
-    <div class="actions">${undo ? `<button type="button" class="btn danger" data-action="undo" data-id="${esc(c.id)}">${icon('undo')}Vrátit</button>` : ''}
+    <div class="actions">${undo ? `<button type="button" class="btn danger" data-action="undo" data-id="${esc(c.id)}">${icon(kind === 'bonus' ? 'trash' : 'undo')}${kind === 'bonus' ? 'Smazat' : 'Vrátit'}</button>` : ''}
       <button type="button" class="btn ghost" data-action="close">Zavřít</button>${(parent && kind !== 'skip') || owner ? '<button class="btn primary" type="submit">Uložit</button>' : ''}</div></form>`, (sheet) => {
     const f = sheet.querySelector('#compForm');
     const readHelp = () => {
@@ -826,7 +879,7 @@ function completionForm(c) {
     f.addEventListener('input', (e) => { if (e.target.closest('.bon')) e.target.dataset.touched = '1'; });
     sheet.querySelectorAll('[data-bstep]').forEach(b => b.onclick = () => {
       const inp = b.parentElement.querySelector('input');
-      inp.value = Math.max(0, (parseInt(inp.value, 10) || 0) + Number(b.dataset.bstep));
+      inp.value = Math.max(Number(inp.min || 0), (parseInt(inp.value, 10) || 0) + Number(b.dataset.bstep));
       inp.dataset.touched = '1';
     });
     sync();
@@ -1089,10 +1142,12 @@ document.addEventListener('click', (e) => {
       break;
     }
     case 'histall': ui.histAll = true; render(); break;
+    case 'later': ui.laterOpen = !ui.laterOpen; render(); break;
+    case 'bonus': bonusForm(); break;
     case 'comp': { const c = S.completions.find(x => x.id === id); if (c) completionForm(c); break; }
     case 'undo': {
       const c = S.completions.find(x => x.id === id);
-      if (c) confirmModal(`Vrátit splnění „${c.title}“?${c.adhoc ? ' Záznam se smaže.' : ' Úkol se vrátí mezi otevřené.'}`, 'Vrátit', () => store.undo(c).catch(fail), true);
+      if (c) confirmModal(c.kind === 'bonus' ? `Smazat body „${c.title}“? Body se odečtou zpět.` : `Vrátit splnění „${c.title}“?${c.adhoc ? ' Záznam se smaže.' : ' Úkol se vrátí mezi otevřené.'}`, c.kind === 'bonus' ? 'Smazat' : 'Vrátit', () => store.undo(c).catch(fail), true);
       break;
     }
     case 'redeem': {

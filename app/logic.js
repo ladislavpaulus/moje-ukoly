@@ -287,10 +287,12 @@ export const penaltyId = (taskId, dueAt) => `pen_${taskId}_${dueAt}`;
 // Body záznamu bez ruční úpravy rodiče:
 //  - splnění: body za úkol (podle pomoci), u pozdního splnění navíc -1 tomu, kdo měl úkol udělat,
 //  - nesplněno v termínu: -2,
-//  - nebylo potřeba: nic.
+//  - nebylo potřeba: nic,
+//  - mimořádné body od rodiče (bonus): zadané body, i záporné.
 export function baseAwards(rec, isChild) {
   const kind = rec.kind || 'done';
   if (kind === 'skip') return {};
+  if (kind === 'bonus') return isChild(rec.memberId) && rec.points ? { [rec.memberId]: Number(rec.points) } : {};
   if (kind === 'penalty') return isChild(rec.memberId) ? { [rec.memberId]: -PENALTY_MISSED } : {};
   const out = { ...computeAwards(rec.points, rec.memberId, rec.help, isChild) };
   if (!rec.onTime && !rec.adhoc && !rec.noPenalty && isChild(rec.memberId)) out[rec.memberId] = (out[rec.memberId] || 0) - PENALTY_LATE;

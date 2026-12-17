@@ -370,3 +370,10 @@ select[name=rtype] { margin-top: 0; }
 .info.school { background: #f3f0ff; color: #5f3dc4; }
 .edkmap { align-items: center; margin-bottom: 6px; }
 .edkmap select { max-width: 60%; }
+
+/* 1.9: sbalené "Později", symbol střídání */
+.fold { display: inline-flex; align-items: center; gap: 8px; border: 0; background: none; padding: 4px 0; margin: -4px 0; font: inherit; color: inherit; cursor: pointer; }
+.fold .fi { width: 16px; height: 16px; }
+.grp.later:not(.open) h2 { margin-bottom: 0; }
+.rot { display: inline-flex; align-items: center; color: var(--muted); }
+.rot .i { width: 14px; height: 14px; }

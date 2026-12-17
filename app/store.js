@@ -17,6 +17,12 @@ export async function createStore(cfg, onChange) {
   return createLocalStore(onChange);
 }
 
+// Mimořádné body od rodiče (za aktivitu, známky...), mohou být i záporné
+function bonusRecord(a) {
+  return { kind: 'bonus', taskId: null, title: a.title, note: '', memberId: a.memberId, byId: a.byId, assigneeId: a.memberId,
+    points: a.points, help: null, dueAt: endOfDay(a.doneAt), doneAt: a.doneAt, onTime: true };
+}
+
 // Změna záznamu: datum splnění, pomoc, ruční body rodiče (finals = výsledné body dítěte)
 function updatedRecord(c, ch, isChild) {
   const x = { ...c };
@@ -158,6 +164,14 @@ function createLocalStore(onChange) {
     async addAdhoc(a) {
       const rec = { id: uid(), kind: 'done', taskId: null, adhoc: true, title: a.title, note: a.note || '', memberId: a.memberId,
         byId: a.byId, assigneeId: a.memberId, points: a.points, help: null, dueAt: endOfDay(a.doneAt), doneAt: a.doneAt, onTime: true };
+      rec.awards = recordAwards(rec, isChildIn(data.members));
+      data.completions.push(rec);
+      addPoints(rec.awards);
+      emit();
+    },
+    async addBonus(a) {
+      const rec = bonusRecord(a);
+      rec.id = uid();
       rec.awards = recordAwards(rec, isChildIn(data.members));
       data.completions.push(rec);
       addPoints(rec.awards);
@@ -465,6 +479,14 @@ async function createFirebaseStore(cfg, onChange) {
     async addAdhoc(a) {
       const rec = { kind: 'done', taskId: null, adhoc: true, title: a.title, note: a.note || '', memberId: a.memberId,
         byId: a.byId, assigneeId: a.memberId, points: a.points, help: null, dueAt: endOfDay(a.doneAt), doneAt: a.doneAt, onTime: true };
+      rec.awards = recordAwards(rec, isChildIn(state.members));
+      const b = writeBatch(db);
+      b.set(doc(col('completions')), rec);
+      pointsOps(b, rec.awards);
+      await b.commit();
+    },
+    async addBonus(a) {
+      const rec = bonusRecord(a);
       rec.awards = recordAwards(rec, isChildIn(state.members));
       const b = writeBatch(db);
       b.set(doc(col('completions')), rec);
