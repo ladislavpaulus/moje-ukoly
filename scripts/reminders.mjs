@@ -6,7 +6,7 @@
 process.env.TZ = 'Europe/Prague';
 import admin from 'firebase-admin';
 // Sdílená logika aplikace (workflow ji před spuštěním zkopíruje z app/logic.js)
-import { setAbsences, setCalendar, resolveTask, computeRemindAt, spanDays, spanStart } from './logic.mjs';
+import { setAbsences, setCalendar, resolveTask, computeRemindAt, spanDays, spanStart, groupIds, isFor } from './logic.mjs';
 
 const sa = JSON.parse(process.env.FIREBASE_SERVICE_ACCOUNT || '{}');
 if (!sa.project_id) { console.error('Chybí secret FIREBASE_SERVICE_ACCOUNT.'); process.exit(1); }
@@ -79,7 +79,7 @@ async function notify(memberIds, title, body, tag) {
     return null;
   }));
 }
-const targets = (t) => t.assigneeId === ANYONE ? members.map(m => m.id) : [t.assigneeId];
+const targets = (t) => t.assigneeId === ANYONE ? members.map(m => m.id) : groupIds(t.assigneeId);
 
 // --- připomínky
 const todayKey = dayKey(now);
@@ -111,7 +111,7 @@ for (const t of tasks) {
 
 // --- K vyřízení: rodičům hned po uplatnění odměny nebo žádosti o jiný termín, dítěti po vyřízení
 const parents = members.filter(m => m.role === 'rodic').map(m => m.id);
-const nameOf = (id) => (members.find(m => m.id === id) || {}).name || '?';
+const nameOf = (id) => groupIds(id).map(x => (members.find(m => m.id === x) || {}).name || '?').join(' + ');
 const dateCz = (t) => { const p = parts(t); return `${p.d}.${p.m}.`; };
 for (const d of (await fam.collection('redemptions').where('status', '==', 'ceka').get()).docs) {
   const r = d.data();
@@ -147,7 +147,7 @@ for (const m of members) {
     digestOn: own.digestOn ?? settings.digestOn, digestTime: own.digestTime || settings.digestTime,
     eveningOn: own.eveningOn ?? settings.eveningOn, eveningTime: own.eveningTime || settings.eveningTime,
   };
-  const mine = tasks.filter(t => t.assigneeId === m.id || t.assigneeId === ANYONE);
+  const mine = tasks.filter(t => isFor(t.assigneeId, m.id));
   const log = sentLog[m.id] || {};
 
   const md = mins(pr.digestTime, '15:00');
