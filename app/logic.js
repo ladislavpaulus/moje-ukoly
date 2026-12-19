@@ -3,6 +3,11 @@
 export const DAY = 864e5;
 export const WD = ['ne', 'po', 'út', 'st', 'čt', 'pá', 'so'];
 export const ANYONE = '*';
+// Společný úkol více členů: řešitel je zapsán jako "+id1,id2"
+export const isGroup = (id) => typeof id === 'string' && id[0] === '+';
+export const groupIds = (id) => isGroup(id) ? id.slice(1).split(',').filter(Boolean) : (id ? [id] : []);
+export const makeGroup = (ids) => ids.length > 1 ? '+' + ids.join(',') : ids[0];
+export const isFor = (assigneeId, memberId) => assigneeId === memberId || assigneeId === ANYONE || (isGroup(assigneeId) && groupIds(assigneeId).includes(memberId));
 
 export function uid() {
   return Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
@@ -150,7 +155,7 @@ export function resolveTask(task) {
   const rot = (task.rotation || []).length > 1 ? task.rotation : null;
   for (let guard = 0; guard < 400; guard++) {
     const key = ymd(due);
-    const absentAt = (id, k) => (id === ANYONE ? allAbsentOn(k) : absentOn(id, k));
+    const absentAt = (id, k) => (id === ANYONE ? allAbsentOn(k) : isGroup(id) ? groupIds(id).every(x => absentOn(x, k)) : absentOn(id, k));
     if (!absentAt(who, key)) break;
     if (rot && who !== ANYONE) {
       const i = Math.max(0, rot.indexOf(who));
@@ -158,7 +163,7 @@ export function resolveTask(task) {
       if (alt) { who = alt; substitute = true; break; }
     }
     // posun na den po skončení nepřítomnosti; u předčasně ukončené na první pracovní den po jejím ukončení
-    const early = ABS.some(x => x.early && key >= x.from && key <= x.to && (x.all || (x.members || []).includes(who) || who === ANYONE));
+    const early = ABS.some(x => x.early && key >= x.from && key <= x.to && (x.all || groupIds(who).some(id => (x.members || []).includes(id)) || who === ANYONE));
     const d = new Date(due);
     let g = 0;
     do { d.setDate(d.getDate() + 1); } while ((absentAt(who, ymd(d.getTime())) || (early && !isWorkday(d.getTime()))) && ++g < 400);
@@ -293,6 +298,16 @@ export function baseAwards(rec, isChild) {
   const kind = rec.kind || 'done';
   if (kind === 'skip') return {};
   if (kind === 'bonus') return isChild(rec.memberId) && rec.points ? { [rec.memberId]: Number(rec.points) } : {};
+  if (isGroup(rec.memberId)) {  // společný úkol: každé dítě ze skupiny plné body, srážky také každému
+    const out = {};
+    const pts = Number(rec.points) || 0;
+    const late = kind === 'done' && !rec.onTime && !rec.adhoc && !rec.noPenalty;
+    for (const id of groupIds(rec.memberId).filter(isChild)) {
+      const v = kind === 'penalty' ? -PENALTY_MISSED : pts - (late ? PENALTY_LATE : 0);
+      if (v) out[id] = v;
+    }
+    return out;
+  }
   if (kind === 'penalty') return isChild(rec.memberId) ? { [rec.memberId]: -PENALTY_MISSED } : {};
   const out = { ...computeAwards(rec.points, rec.memberId, rec.help, isChild) };
   if (!rec.onTime && !rec.adhoc && !rec.noPenalty && isChild(rec.memberId)) out[rec.memberId] = (out[rec.memberId] || 0) - PENALTY_LATE;
@@ -374,7 +389,7 @@ export function penaltyCandidates(tasks, records, isChild, now = Date.now()) {
   return (tasks || []).filter(t => {
     if (t.done || t.source === 'edookit' || have.has(penaltyId(t.id, t.dueAt))) return false;
     const r = resolveTask(t);
-    return r.dueAt < now && isChild(r.assigneeId);
+    return r.dueAt < now && groupIds(r.assigneeId).some(isChild);
   });
 }
 

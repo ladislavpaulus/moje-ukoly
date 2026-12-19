@@ -1,7 +1,7 @@
 // Service worker: offline chod aplikace a příjem push upozornění.
 importScripts('config.js');
 
-const CACHE = 'domaci-ukoly-v10';
+const CACHE = 'domaci-ukoly-v11';
 const FILES = ['./', 'index.html', 'styles.css', 'app.js', 'store.js', 'logic.js', 'icons.js', 'config.js',
   'manifest.webmanifest', 'icons/icon-192.png', 'icons/icon-512.png'];
 

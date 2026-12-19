@@ -19,7 +19,7 @@ export async function createStore(cfg, onChange) {
 
 // Nahradí ID členů (hodnoty i klíče) podle mapy staré -> nové; při shodě klíčů čísla sečte (body), jinak ponechá nové.
 export function remapDeep(v, map) {
-  if (typeof v === 'string') return map[v] || v;
+  if (typeof v === 'string') return v[0] === '+' ? '+' + v.slice(1).split(',').map(x => map[x] || x).join(',') : (map[v] || v);
   if (Array.isArray(v)) {
     const out = v.map(x => remapDeep(x, map));
     return out.every(x => typeof x === 'string') ? [...new Set(out)] : out;

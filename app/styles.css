@@ -386,3 +386,6 @@ select[name=rtype] { margin-top: 0; }
 .banner.warnb { background: var(--late-bg); cursor: pointer; }
 .banner.warnb > .i { color: var(--late); }
 #spanWrap input[type=date] { width: 170px !important; text-align: left; }
+/* 1.11: společný úkol více členů */
+.avg { display: inline-flex; }
+.avg .av + .av { margin-left: -8px; box-shadow: 0 0 0 2px var(--card); }

@@ -1,7 +1,7 @@
 import { createStore } from './store.js';
 import { icon, REWARD_ICONS } from './icons.js';
 import {
-  ANYONE, DAY, WD, describeRecurrence, canUndo, startOfDay, endOfDay, hm, prep, dayLabel, dateText,
+  ANYONE, isGroup, groupIds, makeGroup, isFor, DAY, WD, describeRecurrence, canUndo, startOfDay, endOfDay, hm, prep, dayLabel, dateText,
   monthKey, monthLabel, uid, computeRemindAt, remindText, timeText, dueText, spanText, spanDays, spanStart, showAt, awardsOf, computeAwards,
   setCalendar, firstDue, ymd, OKRESY, schoolVacations, PARENT_HELP_DEFAULT, baseAwards, recordAwards, penaltyId,
   PENALTY_LATE, PENALTY_MISSED, setAbsences, resolveTask, activeAbsences,
@@ -29,19 +29,20 @@ const me = () => (S.members || []).find(m => (m.email || '').toLowerCase() === (
 const isParent = () => { const m = me(); return !!m && m.role === 'rodic'; };
 const isChild = (id) => { const m = member(id); return !!m && m.role === 'dite'; };
 const kids = () => (S.members || []).filter(m => m.role === 'dite');
-const nameOf = (id) => id === ANYONE ? 'Kdokoli' : (member(id) ? member(id).name : '?');
-const colorOf = (id) => id === ANYONE ? '#868e96' : (member(id) ? member(id).color : '#adb5bd');
+const nameOne = (id) => id === ANYONE ? 'Kdokoli' : (member(id) ? member(id).name : '?');
+const nameOf = (id) => isGroup(id) ? groupIds(id).map(nameOne).join(' + ') : nameOne(id);
+const colorOf = (id) => id === ANYONE ? '#868e96' : (member(groupIds(id)[0]) ? member(groupIds(id)[0]).color : '#adb5bd');
 const lsGet = (k) => { try { return localStorage.getItem(k); } catch (e) { return null; } };
 const lsSet = (k, v) => { try { localStorage.setItem(k, v); } catch (e) { /* nevadí */ } };
 const settings = () => S.settings || {};
-const pointsFor = (assigneeId) => assigneeId === ANYONE || isChild(assigneeId);
+const pointsFor = (assigneeId) => assigneeId === ANYONE || groupIds(assigneeId).some(isChild);
 
 function avatar(m, size = '') {
   if (!m) return `<span class="av ${size} any">${icon('users')}</span>`;
   if (m.photo) return `<span class="av ${size} ph" style="--c:${esc(m.color)}"><img src="${esc(m.photo)}" alt=""></span>`;
   return `<span class="av ${size}" style="--c:${esc(m.color)}">${esc((m.name || '?').slice(0, 1).toUpperCase())}</span>`;
 }
-const avatarOf = (id, size) => avatar(id === ANYONE ? null : member(id), size);
+const avatarOf = (id, size) => isGroup(id) ? `<span class="avg">${groupIds(id).map(x => avatar(member(x) || { name: '?', color: '#adb5bd' }, size)).join('')}</span>` : avatar(id === ANYONE ? null : member(id), size);
 
 function balance(id) {
   const earned = (S.points && S.points[id]) || 0;
@@ -373,9 +374,9 @@ function emptyState(text, sub) {
 
 function viewMine() {
   const m = me();
-  const mine = openTasks().filter(t => t.assigneeId === m.id || t.assigneeId === ANYONE);
+  const mine = openTasks().filter(t => isFor(t.assigneeId, m.id));
   const t0 = startOfDay(Date.now());
-  const doneToday = (S.completions || []).filter(c => c.doneAt >= t0 && (c.byId === m.id || c.memberId === m.id)).length;
+  const doneToday = (S.completions || []).filter(c => c.doneAt >= t0 && (c.byId === m.id || groupIds(c.memberId).includes(m.id))).length;
   const leftToday = mine.filter(t => showAt(t) < t0 + DAY).length;
   const total = doneToday + leftToday;
   const pct = total ? doneToday / total : 1;
@@ -401,7 +402,7 @@ function viewMine() {
 function viewAll() {
   const chips = [['all', 'Všichni', '#495057'], ...S.members.map(m => [m.id, m.name, m.color]), [ANYONE, 'Kdokoli', '#868e96']];
   let list = openTasks();
-  if (ui.filter !== 'all') list = list.filter(t => t.assigneeId === ui.filter);
+  if (ui.filter !== 'all') list = list.filter(t => t.assigneeId === ui.filter || (isGroup(t.assigneeId) && groupIds(t.assigneeId).includes(ui.filter)));
   return absenceBanner() + `<div class="chips scroll">${chips.map(([id, n, c]) => `<button class="chip ${ui.filter === id ? 'on' : ''}" style="--c:${esc(c)}" data-action="filter" data-f="${esc(id)}">${esc(n)}</button>`).join('')}</div>`
     + groupHtml(list, emptyState('Žádné otevřené úkoly'), true);
 }
@@ -417,10 +418,10 @@ function viewOverview() {
   const t0 = startOfDay(Date.now());
   const stats = S.members.map(m => {
     const done = list.filter(c => (c.kind || 'done') === 'done');
-    const own = done.filter(c => c.memberId === m.id && !(c.help && c.help.type === 'full'));
+    const own = done.filter(c => groupIds(c.memberId).includes(m.id) && !(c.help && c.help.type === 'full'));
     const helped = done.filter(c => c.help && (c.help.helpers || []).includes(m.id));
-    const missed = list.filter(c => c.kind === 'penalty' && c.memberId === m.id).length;
-    const late = isCurrent ? openTasks().filter(t => t.assigneeId === m.id && t.dueAt < t0).length : 0;
+    const missed = list.filter(c => c.kind === 'penalty' && groupIds(c.memberId).includes(m.id)).length;
+    const late = isCurrent ? openTasks().filter(t => groupIds(t.assigneeId).includes(m.id) && t.dueAt < t0).length : 0;
     const pts = list.reduce((a, c) => a + (awardsOf(c)[m.id] || 0), 0);
     return { m, n: own.length, helped: helped.length, onTime: own.filter(c => c.onTime).length, pts, late, missed, kid: m.role === 'dite' };
   }).sort((a, b) => (b.n + b.helped) - (a.n + a.helped));
@@ -445,7 +446,7 @@ function viewOverview() {
     const dl = dayLabel(d);
     const label = /^(dnes|včera)$/.test(dl) ? `${dl} ${dateText(d)}` : dl;
     return `<h3>${esc(label)}</h3><div class="hlist">` + items.map(c => {
-      const editable = isParent() || ((c.kind || 'done') === 'done' && (c.memberId === meM.id || c.byId === meM.id));
+      const editable = isParent() || ((c.kind || 'done') === 'done' && (groupIds(c.memberId).includes(meM.id) || c.byId === meM.id));
       const total = Object.values(awardsOf(c)).reduce((a, v) => a + v, 0);
       const ht = helpText(c);
       return `<div class="hrow ${editable ? 'tap' : ''}" ${editable ? `data-action="comp" data-id="${esc(c.id)}"` : ''}>${avatarOf(c.memberId, 'sm')}
@@ -653,7 +654,7 @@ function viewSettings() {
     ${parent ? `<section class="card"><h3 class="ch">${icon('users')}Členové rodiny</h3>${S.members.map(x => `<div class="brow">${avatar(x, 'sm')}<span>${esc(x.name)}</span><small>${x.role === 'rodic' ? 'rodič' : 'dítě'}</small></div>`).join('')}
       <button class="btn ghost" data-action="family">Upravit členy a fotky</button></section>` : ''}
     ${S.mode === 'firebase' ? `<button class="btn ghost wide" data-action="logout">${icon('logout')}Odhlásit</button>` : ''}
-    <p class="hint center-t">Moje úkoly · verze 1.10</p>`;
+    <p class="hint center-t">Moje úkoly · verze 1.11</p>`;
 }
 
 // ---------- oprava: záznamy se starými (neexistujícími) členy, např. po novém zadání rodiny
@@ -669,11 +670,11 @@ function orphanMembers() {
   };
   const title = (o, t) => { if (t && o.titles.length < 4 && !o.titles.includes(t)) o.titles.push(t); };
   (S.tasks || []).forEach(t => {
-    [t.assigneeId, ...(t.rotation || [])].forEach(id => { const o = get(id); if (o) { if (!t.done) o.open++; title(o, t.title); if (t.edookitStudent) o.students.add(t.edookitStudent); } });
+    [...groupIds(t.assigneeId), ...(t.rotation || [])].forEach(id => { const o = get(id); if (o) { if (!t.done) o.open++; title(o, t.title); if (t.edookitStudent) o.students.add(t.edookitStudent); } });
     const c = get(t.createdBy); if (c) c.created++;
   });
   (S.completions || []).forEach(c => {
-    const o = get(c.memberId); if (o) { o.done++; title(o, c.title); }
+    groupIds(c.memberId).forEach(id => { const o = get(id); if (o) { o.done++; title(o, c.title); } });
     const by = get(c.byId); if (by && c.byId !== c.memberId) by.done++;
   });
   (S.redemptions || []).forEach(r => { get(r.memberId); const o = get(r.resolvedBy); if (o) o.resolved++; });
@@ -751,7 +752,7 @@ function taskDetail(raw) {
     t.remind && t.remind.time && ['bell', 'Připomínka', esc(remindText(t.remind, spanDays(t)))],
     t.points && pointsFor(t.assigneeId) && ['star', 'Body', '+' + t.points],
   ].filter(Boolean);
-  const mineTask = t.assigneeId === m.id || t.assigneeId === ANYONE;
+  const mineTask = isFor(t.assigneeId, m.id);
   const req = openReq(t);
   openModal(`<h2>${esc(t.title)}</h2>
     <div class="detail">${rows.map(([i, l, v]) => `<div>${icon(i)}<span>${l}</span><b>${v}</b></div>`).join('')}</div>
@@ -981,7 +982,8 @@ function taskForm(t) {
     <textarea name="note" rows="2" maxlength="500" placeholder="Poznámka (nepovinné)" aria-label="Poznámka">${esc(t ? t.note : '')}</textarea>
 
     <div class="fl"><span id="whoLabel">Kdo to udělá</span></div>
-    <div class="chips sel" id="whoChips">${who.map(([id, n, c]) => `<label class="chip ${id === ANYONE ? 'anyc' : ''}" style="--c:${esc(c)}"><input type="radio" name="assignee" value="${esc(id)}" ${id === assignee ? 'checked' : ''}>${esc(n)}</label>`).join('')}</div>
+    <div class="chips sel" id="whoChips">${who.map(([id, n, c]) => `<label class="chip ${id === ANYONE ? 'anyc' : ''}" style="--c:${esc(c)}"><input type="checkbox" name="assignee" value="${esc(id)}" ${id === assignee || (isGroup(assignee) && groupIds(assignee).includes(id)) ? 'checked' : ''}>${esc(n)}</label>`).join('')}</div>
+    <p class="hint" id="whoHint">Vyber víc členů pro společný úkol: zobrazí se všem a stačí ho odškrtnout jednou. Každé dítě dostane plné body.</p>
 
     <div class="fl"><span id="dateLabel">Termín</span></div>
     <div class="daterow">${quick.map(([l, off]) => `<button type="button" class="chip qd" data-off="${off}">${l}</button>`).join('')}
@@ -1061,6 +1063,11 @@ function taskForm(t) {
       sheet.querySelector('#rotChips').hidden = type === 'none' || !f.rotOn.checked;
       f.rtime.disabled = f.rday.value === '-1';
     };
+    // Kdokoli vylučuje konkrétní členy a naopak
+    f.querySelectorAll('input[name=assignee]').forEach(i => i.addEventListener('change', () => {
+      if (!i.checked) return;
+      f.querySelectorAll('input[name=assignee]').forEach(o => { if (o !== i && (i.value === ANYONE || o.value === ANYONE)) o.checked = false; });
+    }));
     f.addEventListener('change', sync); sync();
     sheet.querySelectorAll('.qd').forEach(b => b.onclick = () => { f.date.value = ymd(Date.now() + Number(b.dataset.off) * DAY); sync(); });
     f.date.addEventListener('input', sync); f.from.addEventListener('input', sync);
@@ -1073,7 +1080,8 @@ function taskForm(t) {
       const err = sheet.querySelector('#taskErr');
       const [Y, M, D] = f.date.value.split('-').map(Number);
       const points = Math.max(0, parseInt(f.points.value, 10) || 0);
-      let assigneeId = (f.querySelector('input[name=assignee]:checked') || {}).value || ANYONE;
+      const picked = [...f.querySelectorAll('input[name=assignee]:checked')].map(i => i.value);
+      let assigneeId = picked.includes(ANYONE) || !picked.length ? ANYONE : makeGroup(picked);
       if (isAdhoc()) {
         if (assigneeId === ANYONE) { err.textContent = 'Vyber, kdo úkol splnil.'; return; }
         const now = new Date();
@@ -1088,6 +1096,7 @@ function taskForm(t) {
       if (type === 'weekly' && !days.length) { err.textContent = 'Vyber aspoň jeden den v týdnu.'; return; }
       const rotation = type !== 'none' && f.rotOn.checked ? [...sheet.querySelectorAll('#rotChips input:checked')].map(i => i.value) : [];
       if (type !== 'none' && f.rotOn.checked && rotation.length < 2) { err.textContent = 'Pro střídání vyber aspoň dva členy.'; return; }
+      if (rotation.length > 1 && isGroup(assigneeId)) { err.textContent = 'Při střídání vyber jen jednoho, kdo je teď na řadě.'; return; }
       if (rotation.length > 1 && !rotation.includes(assigneeId)) assigneeId = rotation[0];
       const recurrence = type === 'none' ? { type: 'none' } : {
         type,
@@ -1165,7 +1174,8 @@ function completeTask(id, el) {
     const owner = ra === ANYONE ? meId : ra;
     const late = Date.now() > resolveTask(t).dueAt;
     const net = (t.points || 0) - (late ? PENALTY_LATE : 0);
-    const pts = isChild(owner) && (t.points || late) ? ` · ${nameOf(owner)} ${net >= 0 ? '+' : ''}${net} b.${late ? ' (pozdě)' : ''}` : '';
+    const gk = groupIds(owner).filter(isChild);
+    const pts = gk.length && (t.points || late) ? ` · ${gk.map(nameOne).join(' a ')} ${net >= 0 ? '+' : ''}${net} b.${late ? ' (pozdě)' : ''}${gk.length > 1 ? ' každý' : ''}` : '';
     const findC = () => (S.completions || []).find(x => x.id === res.id);
     const actions = [];
     if (owner === meId) actions.push(['Pomoc', () => { const c = findC(); if (c) completionForm(c); }]);
