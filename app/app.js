@@ -654,7 +654,7 @@ function viewSettings() {
     ${parent ? `<section class="card"><h3 class="ch">${icon('users')}Členové rodiny</h3>${S.members.map(x => `<div class="brow">${avatar(x, 'sm')}<span>${esc(x.name)}</span><small>${x.role === 'rodic' ? 'rodič' : 'dítě'}</small></div>`).join('')}
       <button class="btn ghost" data-action="family">Upravit členy a fotky</button></section>` : ''}
     ${S.mode === 'firebase' ? `<button class="btn ghost wide" data-action="logout">${icon('logout')}Odhlásit</button>` : ''}
-    <p class="hint center-t">Moje úkoly · verze 1.12</p>`;
+    <p class="hint center-t">Moje úkoly · verze 1.13</p>`;
 }
 
 // ---------- oprava: záznamy se starými (neexistujícími) členy, např. po novém zadání rodiny
@@ -859,7 +859,11 @@ function completionForm(c) {
   const owner = c.memberId === m.id && (c.kind || 'done') === 'done' && !c.adhoc;
   const task = (S.tasks || []).find(t => t.id === c.taskId);
   const kind = c.kind || 'done';
-  const undo = kind !== 'penalty' && (canUndo(c, task) && (parent || c.byId === m.id) || ((c.adhoc || kind === 'bonus') && parent));
+  // Srážku smí rodič smazat, jen když úkol už na tom termínu nevisí (jinak by se hned znovu vytvořila)
+  const penLive = kind === 'penalty' && task && !task.done && penaltyId(task.id, task.dueAt) === c.id;
+  const undo = kind === 'penalty' ? parent && !penLive
+    : (canUndo(c, task) && (parent || c.byId === m.id) || ((c.adhoc || kind === 'bonus') && parent));
+  const delRec = kind === 'bonus' || kind === 'penalty';
   const base = baseAwards(c, isChild);
   const fin = awardsOf(c);
   const kidIds = [...new Set([...groupIds(c.memberId), ...((c.help && c.help.helpers) || []), ...Object.keys(fin)])].filter(isChild);
@@ -891,7 +895,7 @@ function completionForm(c) {
         <div class="stepper sm"><button type="button" class="icon-btn" data-bstep="-1" aria-label="Méně">${icon('minus')}</button><input type="number" min="-100" max="100" value="${fin[id] || 0}" aria-label="Body"><button type="button" class="icon-btn" data-bstep="1" aria-label="Více">${icon('plus')}</button></div></div>`).join('')}</div>
       <p class="hint">Např. zrušení srážky: nastav body na 0. Změna pomoci nebo data splnění body přepočítá.</p>` : ''}
     <p class="err" id="compErr"></p>
-    <div class="actions">${undo ? `<button type="button" class="btn danger" data-action="undo" data-id="${esc(c.id)}">${icon(kind === 'bonus' ? 'trash' : 'undo')}${kind === 'bonus' ? 'Smazat' : 'Vrátit'}</button>` : ''}
+    <div class="actions">${undo ? `<button type="button" class="btn danger" data-action="undo" data-id="${esc(c.id)}">${icon(delRec ? 'trash' : 'undo')}${delRec ? 'Smazat' : 'Vrátit'}</button>` : ''}
       <button type="button" class="btn ghost" data-action="close">Zavřít</button>${(parent && kind !== 'skip') || owner || grp ? '<button class="btn primary" type="submit">Uložit</button>' : ''}</div></form>`, (sheet) => {
     const f = sheet.querySelector('#compForm');
     const readHelp = () => {
@@ -1277,7 +1281,7 @@ document.addEventListener('click', (e) => {
     case 'comp': { const c = S.completions.find(x => x.id === id); if (c) completionForm(c); break; }
     case 'undo': {
       const c = S.completions.find(x => x.id === id);
-      if (c) confirmModal(c.kind === 'bonus' ? `Smazat body „${c.title}“? Body se odečtou zpět.` : `Vrátit splnění „${c.title}“?${c.adhoc ? ' Záznam se smaže.' : ' Úkol se vrátí mezi otevřené.'}`, c.kind === 'bonus' ? 'Smazat' : 'Vrátit', () => store.undo(c).catch(fail), true);
+      if (c) confirmModal(c.kind === 'bonus' ? `Smazat body „${c.title}“? Body se odečtou zpět.` : c.kind === 'penalty' ? `Smazat záznam o nesplnění „${c.title}“? Body ze srážky se vrátí.` : `Vrátit splnění „${c.title}“?${c.adhoc ? ' Záznam se smaže.' : ' Úkol se vrátí mezi otevřené.'}`, c.kind === 'bonus' || c.kind === 'penalty' ? 'Smazat' : 'Vrátit', () => store.undo(c).catch(fail), true);
       break;
     }
     case 'redeem': {
