@@ -2,7 +2,7 @@ import { createStore } from './store.js';
 import { icon, REWARD_ICONS } from './icons.js';
 import {
   ANYONE, DAY, WD, describeRecurrence, canUndo, startOfDay, endOfDay, hm, prep, dayLabel, dateText,
-  monthKey, monthLabel, uid, computeRemindAt, remindText, timeText, dueText, awardsOf, computeAwards,
+  monthKey, monthLabel, uid, computeRemindAt, remindText, timeText, dueText, spanText, spanDays, spanStart, showAt, awardsOf, computeAwards,
   setCalendar, firstDue, ymd, OKRESY, schoolVacations, PARENT_HELP_DEFAULT, baseAwards, recordAwards, penaltyId,
   PENALTY_LATE, PENALTY_MISSED, setAbsences, resolveTask, activeAbsences,
 } from './logic.js';
@@ -333,12 +333,13 @@ function groupHtml(list, emptyHtml, showWho) {
   if (!list.length) return emptyHtml;
   const t0 = startOfDay(Date.now());
   const buckets = [['Po termínu', [], 'late'], ['Dnes', [], 'today'], ['Zítra', [], 'tomorrow'], ['Příštích 7 dní', [], 'week'], ['Později', [], 'later']];
-  list.slice().sort((a, b) => a.dueAt - b.dueAt || a.title.localeCompare(b.title, 'cs')).forEach(t => {
+  list.slice().sort((a, b) => showAt(a) - showAt(b) || a.dueAt - b.dueAt || a.title.localeCompare(b.title, 'cs')).forEach(t => {
     let i;
+    const at = showAt(t);  // úkol s rozmezím se ukazuje každý den rozmezí
     if (t.dueAt < t0) i = 0;
-    else if (t.dueAt < t0 + DAY) i = 1;
-    else if (t.dueAt < t0 + 2 * DAY) i = 2;
-    else if (t.dueAt < t0 + 7 * DAY) i = 3;
+    else if (at < t0 + DAY) i = 1;
+    else if (at < t0 + 2 * DAY) i = 2;
+    else if (at < t0 + 7 * DAY) i = 3;
     else i = 4;
     buckets[i][1].push(t);
   });
@@ -360,7 +361,7 @@ function taskCard(t, group, showWho) {
   return `<article class="task ${late ? 'late' : ''}" data-action="open" data-id="${esc(t.id)}" style="--c:${esc(colorOf(t.assigneeId))}">
     <button class="check" data-action="done" data-id="${esc(t.id)}" aria-label="Označit jako hotové">${icon('check')}</button>
     <div class="tb"><div class="tt">${esc(t.title)}</div>
-      <div class="tm">${t.source === 'edookit' ? `<span class="school">${icon('book')}škola</span>` : ''}<span class="due">${icon('cal')}${esc(dueText(t.dueAt))}</span>${t.shifted ? `<span class="shf">${icon('clock')}posunuto (nepřítomnost)</span>` : ''}${(t.rotation || []).length > 1 ? `<span class="rot" title="Úkol se střídá" aria-label="Úkol se střídá">${icon('swap')}</span>` : ''}${t.substitute ? `<span class="shf">${icon('swap')}zástup za: ${esc(nameOf(t.origAssignee))}</span>` : ''}${req ? `<span class="reqd">${icon('clock')}${req.type === 'skip' ? 'žádost o zrušení' : `žádost o ${esc(dateText(req.toDue))}`}</span>` : ''}</div>
+      <div class="tm">${t.source === 'edookit' ? `<span class="school">${icon('book')}škola</span>` : ''}<span class="due">${icon('cal')}${esc(spanText(t))}</span>${t.shifted ? `<span class="shf">${icon('clock')}posunuto (nepřítomnost)</span>` : ''}${(t.rotation || []).length > 1 ? `<span class="rot" title="Úkol se střídá" aria-label="Úkol se střídá">${icon('swap')}</span>` : ''}${t.substitute ? `<span class="shf">${icon('swap')}zástup za: ${esc(nameOf(t.origAssignee))}</span>` : ''}${req ? `<span class="reqd">${icon('clock')}${req.type === 'skip' ? 'žádost o zrušení' : `žádost o ${esc(dateText(req.toDue))}`}</span>` : ''}</div>
       ${t.note ? `<div class="tn">${esc(t.note)}</div>` : ''}</div>
     <div class="tr">${pts ? `<span class="pts">${icon('star')}${t.points}</span>` : ''}${showWho ? avatarOf(t.assigneeId, 'sm') : ''}</div>
   </article>`;
@@ -375,7 +376,7 @@ function viewMine() {
   const mine = openTasks().filter(t => t.assigneeId === m.id || t.assigneeId === ANYONE);
   const t0 = startOfDay(Date.now());
   const doneToday = (S.completions || []).filter(c => c.doneAt >= t0 && (c.byId === m.id || c.memberId === m.id)).length;
-  const leftToday = mine.filter(t => t.dueAt < t0 + DAY).length;
+  const leftToday = mine.filter(t => showAt(t) < t0 + DAY).length;
   const total = doneToday + leftToday;
   const pct = total ? doneToday / total : 1;
   const mk = monthKey(Date.now());
@@ -652,7 +653,7 @@ function viewSettings() {
     ${parent ? `<section class="card"><h3 class="ch">${icon('users')}Členové rodiny</h3>${S.members.map(x => `<div class="brow">${avatar(x, 'sm')}<span>${esc(x.name)}</span><small>${x.role === 'rodic' ? 'rodič' : 'dítě'}</small></div>`).join('')}
       <button class="btn ghost" data-action="family">Upravit členy a fotky</button></section>` : ''}
     ${S.mode === 'firebase' ? `<button class="btn ghost wide" data-action="logout">${icon('logout')}Odhlásit</button>` : ''}
-    <p class="hint center-t">Moje úkoly · verze 1.9.1</p>`;
+    <p class="hint center-t">Moje úkoly · verze 1.10</p>`;
 }
 
 // ---------- oprava: záznamy se starými (neexistujícími) členy, např. po novém zadání rodiny
@@ -744,10 +745,10 @@ function taskDetail(raw) {
   const rot = (t.rotation || []).length > 1 ? t.rotation.map(nameOf).join(' → ') : '';
   const rows = [
     ['users', 'Kdo', esc(nameOf(t.assigneeId))],
-    ['cal', 'Termín', esc(dueText(t.dueAt))],
+    ['cal', 'Termín', esc(spanText(t))],
     rec && ['repeat', 'Opakování', esc(rec)],
     rot && ['swap', 'Střídání', esc(rot)],
-    t.remind && t.remind.time && ['bell', 'Připomínka', esc(remindText(t.remind))],
+    t.remind && t.remind.time && ['bell', 'Připomínka', esc(remindText(t.remind, spanDays(t)))],
     t.points && pointsFor(t.assigneeId) && ['star', 'Body', '+' + t.points],
   ].filter(Boolean);
   const mineTask = t.assigneeId === m.id || t.assigneeId === ANYONE;
@@ -964,6 +965,7 @@ function taskForm(t) {
   const st = settings();
   const d = t ? t.dueAt : endOfDay(Date.now());
   const r = (t && t.recurrence) || { type: 'none', every: 1, days: [] };
+  const span = t ? spanDays(t) : 1;
   const rot = (t && t.rotation) || [];
   const assignee = t ? t.assigneeId : ANYONE;
   const remind = t ? t.remind : { day: st.remindDay || 0, time: st.remindTime || '16:00' };
@@ -984,6 +986,11 @@ function taskForm(t) {
     <div class="fl"><span id="dateLabel">Termín</span></div>
     <div class="daterow">${quick.map(([l, off]) => `<button type="button" class="chip qd" data-off="${off}">${l}</button>`).join('')}
       <input type="date" name="date" required value="${ymd(d)}" aria-label="Datum"></div>
+    <div class="spanonly">
+    <label class="switch"><input type="checkbox" name="spanOn" ${span > 1 ? 'checked' : ''}><span></span>Splnit kdykoli během více dnů</label>
+    <div id="spanWrap" class="every"><span>Od</span><input type="date" name="from" value="${ymd(span > 1 ? spanStart({ dueAt: d, span }) : d - DAY)}" aria-label="Od kdy lze splnit"><span id="spanInfo"></span></div>
+    <p class="hint" id="spanHint">Úkol se bude ukazovat a připomínat každý den od tohoto data až do termínu (posledního dne). Za nesplněný se počítá až po termínu. U opakování se rozmezí posouvá s každým termínem.</p>
+    </div>
 
     <div class="planonly">
     <div class="fl"><span>Opakování</span></div>
@@ -1022,11 +1029,25 @@ function taskForm(t) {
     </div></form>`, (sheet) => {
     const f = sheet.querySelector('#taskForm');
     const isAdhoc = () => !editing && f.querySelector('input[name=mode]:checked').value === 'adhoc';
+    const spanCount = () => {
+      if (!f.from.value || !f.date.value) return 0;
+      const [a, b] = [f.from.value, f.date.value].map(v => { const [Y, M, D] = v.split('-').map(Number); return Date.UTC(Y, M - 1, D); });
+      return Math.round((b - a) / DAY) + 1;
+    };
     const sync = () => {
       const type = f.rtype.value;
       const adhoc = isAdhoc();
       sheet.querySelector('.planonly').hidden = adhoc;
-      sheet.querySelector('#dateLabel').textContent = adhoc ? 'Kdy bylo splněno' : 'Termín';
+      const spanOn = !adhoc && f.spanOn.checked;
+      sheet.querySelector('.spanonly').hidden = adhoc;
+      sheet.querySelector('#spanWrap').hidden = !spanOn;
+      sheet.querySelector('#spanHint').hidden = !spanOn;
+      sheet.querySelector('#dateLabel').textContent = adhoc ? 'Kdy bylo splněno' : (spanOn ? 'Termín (poslední den)' : 'Termín');
+      if (spanOn && f.date.value) {
+        f.from.max = f.date.value;
+        const n = spanCount();
+        sheet.querySelector('#spanInfo').textContent = n > 1 ? `${n} ${n < 5 ? 'dny' : 'dní'}` : '';
+      }
       sheet.querySelector('#whoLabel').textContent = adhoc ? 'Kdo to udělal' : (type !== 'none' && f.rotOn.checked ? 'Teď je na řadě' : 'Kdo to udělá');
       sheet.querySelector('.anyc').hidden = adhoc;
       f.querySelector('.qd[data-off]:nth-child(3)').hidden = adhoc;
@@ -1041,7 +1062,8 @@ function taskForm(t) {
       f.rtime.disabled = f.rday.value === '-1';
     };
     f.addEventListener('change', sync); sync();
-    sheet.querySelectorAll('.qd').forEach(b => b.onclick = () => { f.date.value = ymd(Date.now() + Number(b.dataset.off) * DAY); });
+    sheet.querySelectorAll('.qd').forEach(b => b.onclick = () => { f.date.value = ymd(Date.now() + Number(b.dataset.off) * DAY); sync(); });
+    f.date.addEventListener('input', sync); f.from.addEventListener('input', sync);
     sheet.querySelectorAll('[data-step]').forEach(b => b.onclick = () => {
       f.points.value = Math.max(0, (parseInt(f.points.value, 10) || 0) + Number(b.dataset.step));
     });
@@ -1076,9 +1098,15 @@ function taskForm(t) {
       };
       let dueAt = endOfDay(new Date(Y, M - 1, D).getTime());
       if (!editing || dueAt !== t.dueAt || JSON.stringify(recurrence) !== JSON.stringify(t.recurrence)) dueAt = firstDue(dueAt, recurrence);
+      let spanN = 1;
+      if (f.spanOn.checked) {
+        spanN = spanCount();
+        if (spanN < 2) { err.textContent = 'Začátek rozmezí musí být dřív než termín (poslední den).'; return; }
+        if (spanN > 31) { err.textContent = 'Rozmezí může mít nejvýš 31 dní.'; return; }
+      }
       const rm = f.rday.value === '-1' ? null : { day: Number(f.rday.value), time: f.rtime.value || st.remindTime || '16:00' };
       const data = {
-        title: f.title.value.trim(), note: f.note.value.trim(), assigneeId, rotation, dueAt, recurrence, points,
+        title: f.title.value.trim(), note: f.note.value.trim(), assigneeId, rotation, dueAt, recurrence, points, span: spanN > 1 ? spanN : null,
         remind: rm, remindAt: computeRemindAt(dueAt, rm), remindedFor: null,
       };
       if (editing) {
@@ -1090,7 +1118,7 @@ function taskForm(t) {
       }
       closeModal();
       store.saveTask(data).catch(fail);
-      toast(editing ? 'Úkol uložen' : `Úkol přidán na ${dueText(dueAt)}`);
+      toast(editing ? 'Úkol uložen' : `Úkol přidán: ${spanText({ dueAt, span: spanN })}`);
     };
   });
 }

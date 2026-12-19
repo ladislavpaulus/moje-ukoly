@@ -461,9 +461,36 @@ export function timePrep(hhmm) {
   return [2, 3, 4, 12, 13, 14, 20, 21, 22, 23].includes(h) ? 've' : 'v';
 }
 
-export function remindText(r) {
+export function remindText(r, span) {
   if (!r || !r.time) return '';
+  if ((Number(span) || 1) > 1) return `${Number(r.day) === 1 ? 'den předem a pak každý den' : 'každý den'} ${timePrep(r.time)} ${timeText(r.time)}`;
   return `${Number(r.day) === 1 ? 'den předem' : 'v den termínu'} ${timePrep(r.time)} ${timeText(r.time)}`;
+}
+
+// ---- Úkoly s rozmezím (lze splnit kterýkoli den od začátku do termínu; termín = poslední den)
+export function spanDays(t) {
+  return Math.max(1, Math.min(31, Math.round(Number(t && t.span) || 1)));
+}
+export function spanStart(t) {
+  const d = new Date(t.dueAt);
+  d.setDate(d.getDate() - (spanDays(t) - 1));
+  return startOfDay(d.getTime());
+}
+// Den, podle kterého se úkol řadí: u rozmezí dnešek (běží-li) nebo jeho začátek
+export function showAt(t, now = Date.now()) {
+  if (spanDays(t) <= 1) return t.dueAt;
+  const t0 = startOfDay(now);
+  if (t.dueAt < t0) return t.dueAt;
+  return Math.max(spanStart(t), t0);
+}
+export function spanText(t) {
+  if (spanDays(t) <= 1) return dueText(t.dueAt);
+  const t0 = startOfDay(Date.now());
+  if (t.dueAt < t0) return dueText(t.dueAt);
+  const s = spanStart(t);
+  if (s > t0) return `od ${dayLabel(s)} do ${dayLabel(t.dueAt)}`;
+  if (startOfDay(t.dueAt) === t0) return 'dnes (poslední den)';
+  return `do ${dayLabel(t.dueAt)}`;
 }
 
 export function dayLabel(t) {

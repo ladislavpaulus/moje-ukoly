@@ -385,3 +385,4 @@ select[name=rtype] { margin-top: 0; }
 .orph .om small { font-size: 12px; color: var(--muted); }
 .banner.warnb { background: var(--late-bg); cursor: pointer; }
 .banner.warnb > .i { color: var(--late); }
+#spanWrap input[type=date] { width: 170px !important; text-align: left; }
