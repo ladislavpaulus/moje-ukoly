@@ -1,10 +1,12 @@
 // Odesílání upomínek. Spouští ho GitHub Actions každých 15 minut (.github/workflows/upominky.yml).
-//  - připomínka ve zvolený čas (v den termínu nebo den předem, podle úkolu),
+//  - připomínka ve zvolený čas (v den termínu nebo den předem, podle úkolu; u rozmezí každý den rozmezí),
 //  - denní přehled: úkoly na dnešek a počet úkolů po termínu (čas podle nastavení rodiny),
 //  - večerní upozornění: co ještě zůstává nesplněné (dnešní i po termínu).
+// Výpočty dní (konec dne, připomínky, prázdniny) musí běžet v českém čase, ne v UTC serveru.
+process.env.TZ = 'Europe/Prague';
 import admin from 'firebase-admin';
 // Sdílená logika aplikace (workflow ji před spuštěním zkopíruje z app/logic.js)
-import { setAbsences, setCalendar, resolveTask, computeRemindAt } from './logic.mjs';
+import { setAbsences, setCalendar, resolveTask, computeRemindAt, spanDays, spanStart } from './logic.mjs';
 
 const sa = JSON.parse(process.env.FIREBASE_SERVICE_ACCOUNT || '{}');
 if (!sa.project_id) { console.error('Chybí secret FIREBASE_SERVICE_ACCOUNT.'); process.exit(1); }
@@ -50,7 +52,9 @@ devSnap.docs.forEach(d => { const x = d.data(); (tokens[x.memberId] ||= []).push
 const tasks = (await fam.collection('tasks').where('done', '==', false).get()).docs.map(d => {
   const t = { id: d.id, ref: d.ref, ...d.data() };
   const r = resolveTask(t);
-  return { ...t, origDueAt: t.dueAt, dueAt: r.dueAt, assigneeId: r.assigneeId, remindAt: computeRemindAt(r.dueAt, t.remind) };
+  const x = { ...t, origDueAt: t.dueAt, dueAt: r.dueAt, assigneeId: r.assigneeId, remindAt: computeRemindAt(r.dueAt, t.remind) };
+  x.startAt = spanDays(x) > 1 ? spanStart(x) : x.dueAt;  // u rozmezí první den, kdy lze úkol splnit
+  return x;
 });
 
 let sent = 0;
@@ -78,7 +82,25 @@ async function notify(memberIds, title, body, tag) {
 const targets = (t) => t.assigneeId === ANYONE ? members.map(m => m.id) : [t.assigneeId];
 
 // --- připomínky
+const todayKey = dayKey(now);
 for (const t of tasks) {
+  // Úkol s rozmezím: připomínka každý den rozmezí (případně i den předem) až do splnění
+  if (t.dueAt && spanDays(t) > 1) {
+    if (!t.remind || !t.remind.time || t.remindedDay === todayKey) continue;
+    const firstKey = dayKey(t.startAt - (Number(t.remind.day) === 1 ? 864e5 : 0) + 12 * 3600e3);
+    if (todayKey < firstKey || todayKey > dayKey(t.dueAt)) continue;
+    const [Y, M, D] = todayKey.split('-').map(Number);
+    const [hh, mm] = String(t.remind.time).split(':').map(Number);
+    const at = new Date(Y, M - 1, D, hh || 0, mm || 0).getTime();
+    if (now < at) continue;
+    if (now - at < 6 * 3600e3) {
+      const last = todayKey === dayKey(t.dueAt);
+      const body = todayKey < dayKey(t.startAt) ? `Od zítra, termín ${dayText(t.dueAt)}.` : last ? 'Dnes je poslední den.' : `Termín: ${dayText(t.dueAt)}`;
+      await notify(targets(t), t.title, body, 'r-' + t.id);
+    }
+    await t.ref.update({ remindedDay: todayKey });
+    continue;
+  }
   if (!t.dueAt || !t.remindAt || t.remindedFor === t.dueAt || now < t.remindAt) continue;
   if (now - t.remindAt < 6 * 3600e3) {
     const late = dayKey(t.dueAt) < dayKey(now) && t.dueAt < now;
@@ -130,11 +152,11 @@ for (const m of members) {
 
   const md = mins(pr.digestTime, '15:00');
   if (pr.digestOn !== false && minsNow >= md && minsNow < md + 240 && log.digest !== today) {
-    const todays = mine.filter(t => dayKey(t.dueAt) === today);
+    const todays = mine.filter(t => dayKey(t.dueAt) === today || (dayKey(t.startAt) <= today && dayKey(t.dueAt) > today));
     const late = mine.filter(t => t.dueAt < now && dayKey(t.dueAt) !== today);
     if (todays.length || late.length) {
       const bits = [];
-      if (todays.length) bits.push('Dnes: ' + todays.sort((a, b) => a.dueAt - b.dueAt).map(t => t.title).join(', '));
+      if (todays.length) bits.push('Dnes: ' + todays.sort((a, b) => a.dueAt - b.dueAt).map(t => t.title + (dayKey(t.dueAt) > today ? ` (do ${dayText(t.dueAt)})` : '')).join(', '));
       if (late.length) bits.push(`Po termínu: ${late.length}`);
       await notify([m.id], 'Úkoly na dnešek', bits.join('. '), 'digest');
     }
@@ -143,7 +165,7 @@ for (const m of members) {
 
   const me_ = mins(pr.eveningTime, '20:00');
   if (pr.eveningOn !== false && minsNow >= me_ && minsNow < me_ + 180 && log.evening !== today) {
-    const left = mine.filter(t => dayKey(t.dueAt) <= today).sort((a, b) => a.dueAt - b.dueAt);
+    const left = mine.filter(t => dayKey(t.startAt) <= today).sort((a, b) => a.dueAt - b.dueAt);
     if (left.length) {
       const names = left.slice(0, 4).map(t => t.title).join(', ') + (left.length > 4 ? ` a další (${left.length - 4})` : '');
       await notify([m.id], `Ještě nesplněno: ${left.length}`, names, 'evening');
