@@ -654,7 +654,7 @@ function viewSettings() {
     ${parent ? `<section class="card"><h3 class="ch">${icon('users')}Členové rodiny</h3>${S.members.map(x => `<div class="brow">${avatar(x, 'sm')}<span>${esc(x.name)}</span><small>${x.role === 'rodic' ? 'rodič' : 'dítě'}</small></div>`).join('')}
       <button class="btn ghost" data-action="family">Upravit členy a fotky</button></section>` : ''}
     ${S.mode === 'firebase' ? `<button class="btn ghost wide" data-action="logout">${icon('logout')}Odhlásit</button>` : ''}
-    <p class="hint center-t">Moje úkoly · verze 1.11</p>`;
+    <p class="hint center-t">Moje úkoly · verze 1.12</p>`;
 }
 
 // ---------- oprava: záznamy se starými (neexistujícími) členy, např. po novém zadání rodiny
@@ -862,7 +862,8 @@ function completionForm(c) {
   const undo = kind !== 'penalty' && (canUndo(c, task) && (parent || c.byId === m.id) || ((c.adhoc || kind === 'bonus') && parent));
   const base = baseAwards(c, isChild);
   const fin = awardsOf(c);
-  const kidIds = [...new Set([c.memberId, ...((c.help && c.help.helpers) || []), ...Object.keys(fin)])].filter(isChild);
+  const kidIds = [...new Set([...groupIds(c.memberId), ...((c.help && c.help.helpers) || []), ...Object.keys(fin)])].filter(isChild);
+  const grp = kind === 'done' && isGroup(c.assigneeId) && (parent || c.byId === m.id || groupIds(c.assigneeId).includes(m.id)) ? groupIds(c.assigneeId) : null;
   const h = c.help || { type: 'none', helpers: [] };
   const others = S.members.filter(x => x.id !== c.memberId);
   const ownerParent = !isChild(c.memberId);
@@ -871,6 +872,9 @@ function completionForm(c) {
     ${parent && kind === 'done' && !c.adhoc ? `<div class="fl"><span>Datum splnění</span></div>
       <input type="date" name="date" value="${ymd(c.doneAt)}" max="${ymd(Date.now())}">
       <p class="hint">Když někdo zapomněl odškrtnout, nastav skutečný den. Splnění do dne termínu se počítá jako včas.</p>` : ''}
+    ${grp ? `<div class="fl"><span>Kdo se na úkolu podílel</span></div>
+      <div class="chips sel" id="parts">${grp.map(id => `<label class="chip" style="--c:${esc(colorOf(id))}"><input type="checkbox" value="${esc(id)}" ${groupIds(c.memberId).includes(id) ? 'checked' : ''}>${esc(nameOne(id))}</label>`).join('')}</div>
+      <p class="hint">Body a případná srážka za pozdní splnění se počítají jen vybraným.</p>` : ''}
     ${owner ? `<div class="fl"><span>Pomohl ti někdo?</span></div>
       <div class="seg">
         <label><input type="radio" name="htype" value="none" ${h.type === 'none' || !c.help ? 'checked' : ''}><span>${byGender(c.memberId, 'Ne, sám', 'Ne, sama')}</span></label>
@@ -888,7 +892,7 @@ function completionForm(c) {
       <p class="hint">Např. zrušení srážky: nastav body na 0. Změna pomoci nebo data splnění body přepočítá.</p>` : ''}
     <p class="err" id="compErr"></p>
     <div class="actions">${undo ? `<button type="button" class="btn danger" data-action="undo" data-id="${esc(c.id)}">${icon(kind === 'bonus' ? 'trash' : 'undo')}${kind === 'bonus' ? 'Smazat' : 'Vrátit'}</button>` : ''}
-      <button type="button" class="btn ghost" data-action="close">Zavřít</button>${(parent && kind !== 'skip') || owner ? '<button class="btn primary" type="submit">Uložit</button>' : ''}</div></form>`, (sheet) => {
+      <button type="button" class="btn ghost" data-action="close">Zavřít</button>${(parent && kind !== 'skip') || owner || grp ? '<button class="btn primary" type="submit">Uložit</button>' : ''}</div></form>`, (sheet) => {
     const f = sheet.querySelector('#compForm');
     const readHelp = () => {
       if (!owner) return undefined;
@@ -942,13 +946,19 @@ function completionForm(c) {
         if (f.querySelector('input[name=htype]:checked').value !== 'none' && !help) { sheet.querySelector('#compErr').textContent = 'Vyber, kdo pomáhal.'; return; }
         if (JSON.stringify(help) !== JSON.stringify(c.help || null)) ch.help = help;
       }
+      if (grp) {
+        const sel = [...sheet.querySelectorAll('#parts input:checked')].map(i => i.value);
+        if (!sel.length) { sheet.querySelector('#compErr').textContent = 'Vyber aspoň jednoho, kdo úkol udělal.'; return; }
+        const nm = makeGroup(sel);
+        if (nm !== c.memberId) ch.memberId = nm;
+      }
       // ruční body: jen když je rodič změnil (jinak se po změně pomoci / data přepočítají samy)
       const finals = {};
       sheet.querySelectorAll('.fin').forEach(r => {
         const v = parseInt(r.querySelector('input').value, 10) || 0;
         if (v !== (fin[r.dataset.id] || 0)) finals[r.dataset.id] = v;
       });
-      if (Object.keys(finals).length) {
+      if (Object.keys(finals).length && ch.memberId === undefined) {
         // zachovat dřívější ruční úpravy ostatních dětí
         const after = recordAwards({ ...c, ...(ch.help !== undefined ? { help: ch.help } : {}), ...(ch.doneAt !== undefined ? { doneAt: ch.doneAt, onTime: ch.doneAt <= c.dueAt } : {}) }, isChild);
         ch.finals = { ...after, ...finals };
@@ -1166,11 +1176,36 @@ function completeTask(id, el) {
   const t = (S.tasks || []).find(x => x.id === id);
   if (!t) return;
   const card = el && el.closest('.task');
+  const ra0 = resolveTask(t).assigneeId;
+  if (isGroup(ra0)) {
+    // společný úkol: kdo se skutečně podílel
+    const ids = groupIds(ra0);
+    openModal(`<form id="partForm"><h2>${esc(t.title)}</h2>
+      <div class="fl"><span>Kdo se na úkolu podílel?</span></div>
+      <div class="chips sel" id="parts">${ids.map(id => `<label class="chip" style="--c:${esc(colorOf(id))}"><input type="checkbox" value="${esc(id)}" checked>${esc(nameOne(id))}</label>`).join('')}</div>
+      <p class="hint">Body (a případná srážka za pozdní splnění) se započítají jen vybraným.</p>
+      <p class="err" id="partErr"></p>
+      <div class="actions"><button type="button" class="btn ghost" data-action="close">Zrušit</button><button class="btn primary" type="submit">${icon('check')}Hotovo</button></div></form>`, (sheet) => {
+      sheet.querySelector('#partForm').onsubmit = (e) => {
+        e.preventDefault();
+        const sel = [...sheet.querySelectorAll('#parts input:checked')].map(i => i.value);
+        if (!sel.length) { sheet.querySelector('#partErr').textContent = 'Vyber aspoň jednoho, kdo úkol udělal.'; return; }
+        closeModal();
+        doComplete(t, card, sel);
+      };
+    });
+    return;
+  }
+  doComplete(t, card, null);
+}
+
+function doComplete(t, card, parts) {
   const run = () => {
     const meId = me().id;
-    const res = store.complete(t, meId);
+    const res = store.complete(t, meId, parts);
     res.promise.catch(fail);
-    const ra = resolveTask(t).assigneeId;
+    const ra0 = resolveTask(t).assigneeId;
+    const ra = parts && isGroup(ra0) ? makeGroup(groupIds(ra0).filter(id => parts.includes(id))) : ra0;
     const owner = ra === ANYONE ? meId : ra;
     const late = Date.now() > resolveTask(t).dueAt;
     const net = (t.points || 0) - (late ? PENALTY_LATE : 0);

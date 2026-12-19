@@ -323,9 +323,14 @@ export function recordAwards(rec, isChild) {
 }
 
 // Dokončení úkolu: vrací změny úkolu a záznam o splnění.
-export function completeLogic(task, byId, isChild, now = Date.now()) {
+export function completeLogic(task, byId, isChild, now = Date.now(), participants = null) {
   const res = resolveTask(task);
-  const memberId = res.assigneeId === ANYONE ? byId : res.assigneeId;
+  let memberId = res.assigneeId === ANYONE ? byId : res.assigneeId;
+  // Společný úkol: body jen těm, kdo se skutečně podíleli
+  if (isGroup(memberId) && participants && participants.length) {
+    const ids = groupIds(memberId).filter(id => participants.includes(id));
+    if (ids.length) memberId = makeGroup(ids);
+  }
   let upd;
   if (isRecurring(task)) {
     let assigneeId = task.assigneeId;

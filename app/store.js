@@ -3,7 +3,7 @@
 //  - Firebase (sdílená data pro celou rodinu + push upozornění).
 
 import { completeLogic, skipLogic, undoUpdate, uid, ANYONE, DAY, endOfDay, computeRemindAt, awardsOf, diffAwards,
-  recordAwards, baseAwards, penaltyId, penaltyCandidates, penaltyRecord } from './logic.js';
+  recordAwards, baseAwards, penaltyId, penaltyCandidates, penaltyRecord, groupIds } from './logic.js';
 
 export const DEFAULT_SETTINGS = { remindTime: '16:00', remindDay: 0, digestOn: true, digestTime: '15:00', eveningOn: true, eveningTime: '20:00', okres: 'Brno-město', extraOff: [], absences: [], edookit: { enabled: true, map: {} } };
 
@@ -50,6 +50,11 @@ function updatedRecord(c, ch, isChild) {
   const x = { ...c };
   if (ch.doneAt !== undefined) { x.doneAt = ch.doneAt; x.onTime = x.kind === 'penalty' ? false : ch.doneAt <= x.dueAt; }
   if (ch.help !== undefined) x.help = ch.help;
+  if (ch.memberId !== undefined) {  // jiní účastníci společného úkolu: úpravy bodů nepodílejících se padají
+    x.memberId = ch.memberId;
+    const ids = groupIds(ch.memberId);
+    x.adjust = Object.fromEntries(Object.entries(x.adjust || {}).filter(([id]) => ids.includes(id)));
+  }
   if (ch.finals) {
     const base = baseAwards(x, isChild);
     const adjust = { ...(x.adjust || {}) };
@@ -63,7 +68,8 @@ function updatedRecord(c, ch, isChild) {
   const patch = { awards: x.awards };
   if (ch.doneAt !== undefined) Object.assign(patch, { doneAt: x.doneAt, onTime: x.onTime });
   if (ch.help !== undefined) patch.help = x.help;
-  if (ch.finals) patch.adjust = x.adjust;
+  if (ch.finals || ch.memberId !== undefined) patch.adjust = x.adjust;
+  if (ch.memberId !== undefined) patch.memberId = x.memberId;
   return { patch, diff: diffAwards(awardsOf(c), x.awards) };
 }
 
@@ -131,6 +137,8 @@ function createLocalStore(onChange) {
     async saveTask(t) {
       if (t.id) {
         const i = data.tasks.findIndex(x => x.id === t.id);
+        // Rodič posunul termín úkolu po termínu: srážka za původní termín padá
+        if (i >= 0 && t.dueAt && t.dueAt !== data.tasks[i].dueAt && data.tasks[i].dueAt < Date.now()) dropPenalty(data.tasks[i]);
         if (i >= 0) data.tasks[i] = { ...data.tasks[i], ...t };
       } else {
         data.tasks.push({ ...t, id: uid(), createdAt: Date.now() });
@@ -138,8 +146,8 @@ function createLocalStore(onChange) {
       emit();
     },
     async deleteTask(id) { data.tasks = data.tasks.filter(t => t.id !== id); emit(); },
-    complete(task, byId) {
-      const { upd, completion } = completeLogic(task, byId, isChildIn(data.members));
+    complete(task, byId, participants) {
+      const { upd, completion } = completeLogic(task, byId, isChildIn(data.members), Date.now(), participants);
       const id = uid();
       const i = data.tasks.findIndex(x => x.id === task.id);
       if (i >= 0) data.tasks[i] = { ...data.tasks[i], ...upd };
@@ -483,12 +491,19 @@ async function createFirebaseStore(cfg, onChange) {
     async savePrefs(id, p) { await updateDoc(fam, { [`prefs.${id}`]: p }); },
     async saveTask(t) {
       const { id, ...rest } = t;
-      if (id) await updateDoc(doc(col('tasks'), id), rest);
+      const old = id && state.tasks.find(x => x.id === id);
+      if (old && rest.dueAt && rest.dueAt !== old.dueAt && old.dueAt < Date.now()) {
+        // Rodič posunul termín úkolu po termínu: srážka za původní termín padá
+        const b = writeBatch(db);
+        b.update(doc(col('tasks'), id), rest);
+        dropPenaltyOps(b, old);
+        await b.commit();
+      } else if (id) await updateDoc(doc(col('tasks'), id), rest);
       else await setDoc(doc(col('tasks')), { ...rest, createdAt: Date.now() });
     },
     async deleteTask(id) { await deleteDoc(doc(col('tasks'), id)); },
-    complete(task, byId) {
-      const { upd, completion } = completeLogic(task, byId, isChildIn(state.members));
+    complete(task, byId, participants) {
+      const { upd, completion } = completeLogic(task, byId, isChildIn(state.members), Date.now(), participants);
       const ref = doc(col('completions'));
       const b = writeBatch(db);
       b.update(doc(col('tasks'), task.id), upd);
