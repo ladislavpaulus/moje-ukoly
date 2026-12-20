@@ -654,7 +654,7 @@ function viewSettings() {
     ${parent ? `<section class="card"><h3 class="ch">${icon('users')}Členové rodiny</h3>${S.members.map(x => `<div class="brow">${avatar(x, 'sm')}<span>${esc(x.name)}</span><small>${x.role === 'rodic' ? 'rodič' : 'dítě'}</small></div>`).join('')}
       <button class="btn ghost" data-action="family">Upravit členy a fotky</button></section>` : ''}
     ${S.mode === 'firebase' ? `<button class="btn ghost wide" data-action="logout">${icon('logout')}Odhlásit</button>` : ''}
-    <p class="hint center-t">Moje úkoly · verze 1.13</p>`;
+    <p class="hint center-t">Moje úkoly · verze 1.14</p>`;
 }
 
 // ---------- oprava: záznamy se starými (neexistujícími) členy, např. po novém zadání rodiny
@@ -856,7 +856,11 @@ function bonusForm() {
 function completionForm(c) {
   const m = me();
   const parent = isParent();
-  const owner = c.memberId === m.id && (c.kind || 'done') === 'done' && !c.adhoc;
+  // Pomoc upravuje ten, kdo úkol dělal, a rodič u kohokoli (ne u společných úkolů)
+  const owner = (c.kind || 'done') === 'done' && !isGroup(c.memberId) && ((c.memberId === m.id && !c.adhoc) || parent);
+  const selfOwner = c.memberId === m.id;
+  // U úkolu pro kohokoli (a mimo plán) může rodič změnit, kdo ho splnil
+  const doerSel = parent && (c.kind || 'done') === 'done' && !isGroup(c.memberId) && (c.adhoc || c.assigneeId === ANYONE || !c.assigneeId);
   const task = (S.tasks || []).find(t => t.id === c.taskId);
   const kind = c.kind || 'done';
   // Srážku smí rodič smazat, jen když úkol už na tom termínu nevisí (jinak by se hned znovu vytvořila)
@@ -869,8 +873,8 @@ function completionForm(c) {
   const kidIds = [...new Set([...groupIds(c.memberId), ...((c.help && c.help.helpers) || []), ...Object.keys(fin)])].filter(isChild);
   const grp = kind === 'done' && isGroup(c.assigneeId) && (parent || c.byId === m.id || groupIds(c.assigneeId).includes(m.id)) ? groupIds(c.assigneeId) : null;
   const h = c.help || { type: 'none', helpers: [] };
-  const others = S.members.filter(x => x.id !== c.memberId);
-  const ownerParent = !isChild(c.memberId);
+  const others = S.members;
+  let ownerParent = !isChild(c.memberId);
   openModal(`<form id="compForm"><h2>${esc(c.title)}</h2>
     <p class="hint">${kind === 'bonus' ? `${esc(nameOf(c.memberId))} · ${esc(dateText(c.doneAt))} · ${bonusVerb(c)} ${esc(nameOf(c.byId))}` : `${esc(nameOf(c.memberId))} · termín ${esc(dateText(c.dueAt))} · ${kind === 'penalty' ? `<span class="lt">nesplněno v termínu (-${PENALTY_MISSED} b.)</span>` : kind === 'skip' ? 'nebylo potřeba' : `splněno ${esc(dateText(c.doneAt))} ${prep(c.doneAt)} ${hm(c.doneAt)}${c.onTime ? '' : ` <span class="lt">(pozdě, -${PENALTY_LATE} b.)</span>`}`}`}</p>
     ${parent && kind === 'done' && !c.adhoc ? `<div class="fl"><span>Datum splnění</span></div>
@@ -879,45 +883,57 @@ function completionForm(c) {
     ${grp ? `<div class="fl"><span>Kdo se na úkolu podílel</span></div>
       <div class="chips sel" id="parts">${grp.map(id => `<label class="chip" style="--c:${esc(colorOf(id))}"><input type="checkbox" value="${esc(id)}" ${groupIds(c.memberId).includes(id) ? 'checked' : ''}>${esc(nameOne(id))}</label>`).join('')}</div>
       <p class="hint">Body a případná srážka za pozdní splnění se počítají jen vybraným.</p>` : ''}
-    ${owner ? `<div class="fl"><span>Pomohl ti někdo?</span></div>
+    ${doerSel ? `<div class="fl"><span>Kdo úkol splnil</span></div>
+      <div class="chips sel" id="doer">${S.members.map(x => `<label class="chip" style="--c:${esc(x.color)}"><input type="radio" name="doer" value="${esc(x.id)}" ${x.id === c.memberId ? 'checked' : ''}>${esc(x.name)}</label>`).join('')}</div>` : ''}
+    ${owner ? `<div class="fl"><span>${selfOwner ? 'Pomohl ti někdo?' : 'Pomohl někdo?'}</span></div>
       <div class="seg">
-        <label><input type="radio" name="htype" value="none" ${h.type === 'none' || !c.help ? 'checked' : ''}><span>${byGender(c.memberId, 'Ne, sám', 'Ne, sama')}</span></label>
+        <label><input type="radio" name="htype" value="none" ${h.type === 'none' || !c.help ? 'checked' : ''}><span>${selfOwner ? byGender(c.memberId, 'Ne, sám', 'Ne, sama') : 'Ne'}</span></label>
         <label><input type="radio" name="htype" value="partial" ${h.type === 'partial' ? 'checked' : ''}><span>S pomocí</span></label>
-        <label><input type="radio" name="htype" value="full" ${h.type === 'full' ? 'checked' : ''}><span>Celé za mě</span></label>
+        <label><input type="radio" name="htype" value="full" ${h.type === 'full' ? 'checked' : ''}><span>${selfOwner ? 'Celé za mě' : 'Celé místo něj'}</span></label>
       </div>
-      <div class="chips sel" id="helpers">${others.map(x => `<label class="chip" style="--c:${esc(x.color)}"><input type="checkbox" value="${esc(x.id)}" ${(h.helpers || []).includes(x.id) ? 'checked' : ''}>${esc(x.name)}</label>`).join('')}</div>
-      ${ownerParent ? `<div id="bonus">${kids().map(x => `<div class="brow bon" data-id="${esc(x.id)}">${avatar(x, 'sm')}<span>Body pro ${esc(x.name)}</span>
+      <div class="chips sel" id="helpers">${others.map(x => `<label class="chip" data-mid="${esc(x.id)}" style="--c:${esc(x.color)}"><input type="checkbox" value="${esc(x.id)}" ${(h.helpers || []).includes(x.id) ? 'checked' : ''}>${esc(x.name)}</label>`).join('')}</div>
+      ${kids().length ? `<div id="bonus">${kids().map(x => `<div class="brow bon" data-id="${esc(x.id)}">${avatar(x, 'sm')}<span>Body pro ${esc(x.name)}</span>
         <div class="stepper sm"><button type="button" class="icon-btn" data-bstep="-1" aria-label="Méně">${icon('minus')}</button><input type="number" min="0" max="100" value="${esc((h.bonus || {})[x.id] ?? '')}" data-touched="${(h.bonus || {})[x.id] !== undefined ? '1' : ''}" aria-label="Body"><button type="button" class="icon-btn" data-bstep="1" aria-label="Více">${icon('plus')}</button></div></div>`).join('')}</div>
-        <p class="hint">U úkolu rodiče se body za pomoc zadávají ručně. Výchozí je ${PARENT_HELP_DEFAULT.partial} bod za pomoc a ${PARENT_HELP_DEFAULT.full} body za splnění místo rodiče.</p>` : ''}
+        <p class="hint" id="bonusHint">U úkolu rodiče se body za pomoc zadávají ručně. Výchozí je ${PARENT_HELP_DEFAULT.partial} bod za pomoc a ${PARENT_HELP_DEFAULT.full} body za splnění místo rodiče.</p>` : ''}
       <p class="hint" id="split"></p>` : ''}
-    ${parent && kind !== 'skip' && kidIds.length ? `<div class="fl"><span>Body (může upravit rodič)</span></div>
+    ${parent && kind !== 'skip' && kidIds.length ? `<div id="finWrap"><div class="fl"><span>Body (může upravit rodič)</span></div>
       <div id="finals">${kidIds.map(id => `<div class="brow bon fin" data-id="${esc(id)}">${avatarOf(id, 'sm')}<span>${esc(nameOf(id))}<small class="calc">vypočteno ${base[id] || 0}</small></span>
         <div class="stepper sm"><button type="button" class="icon-btn" data-bstep="-1" aria-label="Méně">${icon('minus')}</button><input type="number" min="-100" max="100" value="${fin[id] || 0}" aria-label="Body"><button type="button" class="icon-btn" data-bstep="1" aria-label="Více">${icon('plus')}</button></div></div>`).join('')}</div>
-      <p class="hint">Např. zrušení srážky: nastav body na 0. Změna pomoci nebo data splnění body přepočítá.</p>` : ''}
+      <p class="hint">Např. zrušení srážky: nastav body na 0. Změna pomoci nebo data splnění body přepočítá.</p></div>
+      <p class="hint" id="finNote" hidden>Body se po uložení přepočítají podle nové pomoci. Ručně je pak můžeš upravit znovu.</p>` : ''}
     <p class="err" id="compErr"></p>
     <div class="actions">${undo ? `<button type="button" class="btn danger" data-action="undo" data-id="${esc(c.id)}">${icon(delRec ? 'trash' : 'undo')}${delRec ? 'Smazat' : 'Vrátit'}</button>` : ''}
       <button type="button" class="btn ghost" data-action="close">Zavřít</button>${(parent && kind !== 'skip') || owner || grp ? '<button class="btn primary" type="submit">Uložit</button>' : ''}</div></form>`, (sheet) => {
     const f = sheet.querySelector('#compForm');
+    const doer = () => (doerSel && (f.querySelector('input[name=doer]:checked') || {}).value) || c.memberId;
     const readHelp = () => {
       if (!owner) return undefined;
       const type = f.querySelector('input[name=htype]:checked').value;
-      const helpers = [...sheet.querySelectorAll('#helpers input:checked')].map(i => i.value);
+      const helpers = [...sheet.querySelectorAll('#helpers input:checked')].map(i => i.value).filter(id => id !== doer());
       if (type === 'none' || !helpers.length) return null;
       const help = { type, helpers };
       if (ownerParent) {
         help.bonus = {};
-        sheet.querySelectorAll('.bon').forEach(r => { if (helpers.includes(r.dataset.id)) help.bonus[r.dataset.id] = Math.max(0, parseInt(r.querySelector('input').value, 10) || 0); });
+        sheet.querySelectorAll('#bonus .bon').forEach(r => { if (helpers.includes(r.dataset.id)) help.bonus[r.dataset.id] = Math.max(0, parseInt(r.querySelector('input').value, 10) || 0); });
       }
       return help;
     };
     const sync = () => {
       if (!owner) return;
+      ownerParent = !isChild(doer());
+      const fw = sheet.querySelector('#finWrap');
+      if (fw) {  // po změně pomoci nebo řešitele ruční body skrýt, přepočítají se
+        const changed = JSON.stringify(readHelp()) !== JSON.stringify(c.help || null) || doer() !== c.memberId;
+        fw.hidden = changed; sheet.querySelector('#finNote').hidden = !changed;
+      }
       const type = f.querySelector('input[name=htype]:checked').value;
       sheet.querySelector('#helpers').hidden = type === 'none';
-      if (ownerParent) {
+      sheet.querySelectorAll('#helpers .chip').forEach(ch => { ch.hidden = ch.dataset.mid === doer(); });
+      const bonusEl = sheet.querySelector('#bonus');
+      if (bonusEl) { bonusEl.hidden = !ownerParent || type === 'none'; sheet.querySelector('#bonusHint').hidden = bonusEl.hidden; }
+      if (ownerParent && bonusEl) {
         const helpers = [...sheet.querySelectorAll('#helpers input:checked')].map(i => i.value);
-        sheet.querySelector('#bonus').hidden = type === 'none';
-        sheet.querySelectorAll('.bon').forEach(r => {
+        sheet.querySelectorAll('#bonus .bon').forEach(r => {
           r.hidden = !helpers.includes(r.dataset.id);
           const inp = r.querySelector('input');
           if (!inp.dataset.touched) inp.value = PARENT_HELP_DEFAULT[type] ?? 0;
@@ -925,7 +941,7 @@ function completionForm(c) {
         sheet.querySelector('#split').textContent = '';
         return;
       }
-      const aw = computeAwards(c.points, c.memberId, readHelp(), isChild);
+      const aw = computeAwards(c.points, doer(), readHelp(), isChild);
       const parts = Object.entries(aw).map(([id, v]) => `${nameOf(id)} ${v} b.`);
       sheet.querySelector('#split').textContent = c.points ? (parts.length ? 'Body: ' + parts.join(', ') : 'Body nikdo nedostane (body jsou jen pro děti).') : 'Úkol je bez bodů, takže ani pomoc body nemá.';
     };
@@ -950,6 +966,7 @@ function completionForm(c) {
         if (f.querySelector('input[name=htype]:checked').value !== 'none' && !help) { sheet.querySelector('#compErr').textContent = 'Vyber, kdo pomáhal.'; return; }
         if (JSON.stringify(help) !== JSON.stringify(c.help || null)) ch.help = help;
       }
+      if (doerSel && doer() !== c.memberId) ch.memberId = doer();
       if (grp) {
         const sel = [...sheet.querySelectorAll('#parts input:checked')].map(i => i.value);
         if (!sel.length) { sheet.querySelector('#compErr').textContent = 'Vyber aspoň jednoho, kdo úkol udělal.'; return; }
@@ -1217,7 +1234,7 @@ function doComplete(t, card, parts) {
     const pts = gk.length && (t.points || late) ? ` · ${gk.map(nameOne).join(' a ')} ${net >= 0 ? '+' : ''}${net} b.${late ? ' (pozdě)' : ''}${gk.length > 1 ? ' každý' : ''}` : '';
     const findC = () => (S.completions || []).find(x => x.id === res.id);
     const actions = [];
-    if (owner === meId) actions.push(['Pomoc', () => { const c = findC(); if (c) completionForm(c); }]);
+    if (owner === meId || isParent()) actions.push([owner === meId ? 'Pomoc' : 'Upravit', () => { const c = findC(); if (c) completionForm(c); }]);
     actions.push(['Zpět', () => { const c = findC(); if (c) store.undo(c).catch(fail); }]);
     toast(`Hotovo${pts}`, actions, 7000);
   };
