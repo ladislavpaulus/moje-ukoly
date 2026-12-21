@@ -323,7 +323,7 @@ export function recordAwards(rec, isChild) {
 }
 
 // Dokončení úkolu: vrací změny úkolu a záznam o splnění.
-export function completeLogic(task, byId, isChild, now = Date.now(), participants = null) {
+export function completeLogic(task, byId, isChild, now = Date.now(), participants = null, opts = {}) {
   const res = resolveTask(task);
   let memberId = res.assigneeId === ANYONE ? byId : res.assigneeId;
   // Společný úkol: body jen těm, kdo se skutečně podíleli
@@ -332,6 +332,8 @@ export function completeLogic(task, byId, isChild, now = Date.now(), participant
     if (ids.length) memberId = makeGroup(ids);
   }
   let upd;
+  // Splněno dnes navíc (střídaný úkol s termínem v dalších dnech): termín zůstává, posune se jen střídání
+  const extra = !!(opts && opts.extra) && isRecurring(task) && (task.rotation || []).length > 1;
   if (isRecurring(task)) {
     let assigneeId = task.assigneeId;
     const rot = task.rotation || [];
@@ -339,8 +341,8 @@ export function completeLogic(task, byId, isChild, now = Date.now(), participant
       const i = rot.indexOf(assigneeId);
       assigneeId = rot[(i + 1) % rot.length];
     }
-    const dueAt = nextDue(task.dueAt, task.recurrence, now);
-    upd = { dueAt, assigneeId, remindAt: computeRemindAt(dueAt, task.remind), remindedFor: null };
+    const dueAt = extra ? task.dueAt : nextDue(task.dueAt, task.recurrence, now);
+    upd = extra ? { assigneeId } : { dueAt, assigneeId, remindAt: computeRemindAt(dueAt, task.remind), remindedFor: null };
   } else {
     upd = { done: true, doneAt: now };
   }
@@ -355,9 +357,10 @@ export function completeLogic(task, byId, isChild, now = Date.now(), participant
     points,
     help: null,
     ...(task.source === 'edookit' ? { noPenalty: true, source: 'edookit' } : {}),
-    dueAt: res.dueAt,
+    dueAt: extra ? endOfDay(now) : res.dueAt,
     doneAt: now,
-    onTime: now <= res.dueAt,
+    onTime: extra || now <= res.dueAt,
+    ...(extra ? { extra: true } : {}),
     prev: { dueAt: task.dueAt, assigneeId: task.assigneeId, done: !!task.done, remindAt: task.remindAt ?? null },
     next: {
       dueAt: upd.dueAt ?? task.dueAt,

@@ -389,3 +389,12 @@ select[name=rtype] { margin-top: 0; }
 /* 1.11: společný úkol více členů */
 .avg { display: inline-flex; }
 .avg .av + .av { margin-left: -8px; box-shadow: 0 0 0 2px var(--card); }
+
+/* 1.15: zvýraznění dnešních úkolů, prázdný oddíl Dnes, volba při splnění předem */
+.grp.today .task { background: color-mix(in srgb, var(--tint) 60%, var(--card)); }
+.todaynone { display: flex; align-items: center; gap: 8px; margin: 0; padding: 14px; border-radius: 18px; background: color-mix(in srgb, var(--tint) 45%, var(--card)); color: var(--muted); font-size: 14px; }
+.todaynone .i { width: 16px; height: 16px; color: var(--brand); }
+.confirm h2 { margin: 0 0 8px; font-size: 18px; }
+.choice { display: flex; flex-direction: column; gap: 10px; margin-top: 16px; }
+.choice .btn { flex-direction: column; height: auto; padding: 12px 16px; gap: 2px; }
+.choice .btn small { font-weight: 500; font-size: 12px; opacity: .8; }

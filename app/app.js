@@ -1,7 +1,7 @@
 import { createStore } from './store.js';
 import { icon, REWARD_ICONS } from './icons.js';
 import {
-  ANYONE, isGroup, groupIds, makeGroup, isFor, DAY, WD, describeRecurrence, canUndo, startOfDay, endOfDay, hm, prep, dayLabel, dateText,
+  ANYONE, isGroup, groupIds, makeGroup, isFor, isRecurring, DAY, WD, describeRecurrence, canUndo, startOfDay, endOfDay, hm, prep, dayLabel, dateText,
   monthKey, monthLabel, uid, computeRemindAt, remindText, timeText, dueText, spanText, spanDays, spanStart, showAt, awardsOf, computeAwards,
   setCalendar, firstDue, ymd, OKRESY, schoolVacations, PARENT_HELP_DEFAULT, baseAwards, recordAwards, penaltyId,
   PENALTY_LATE, PENALTY_MISSED, setAbsences, resolveTask, activeAbsences,
@@ -331,7 +331,6 @@ function openTasks() {
 }
 
 function groupHtml(list, emptyHtml, showWho) {
-  if (!list.length) return emptyHtml;
   const t0 = startOfDay(Date.now());
   const buckets = [['Po termínu', [], 'late'], ['Dnes', [], 'today'], ['Zítra', [], 'tomorrow'], ['Příštích 7 dní', [], 'week'], ['Později', [], 'later']];
   list.slice().sort((a, b) => showAt(a) - showAt(b) || a.dueAt - b.dueAt || a.title.localeCompare(b.title, 'cs')).forEach(t => {
@@ -344,7 +343,9 @@ function groupHtml(list, emptyHtml, showWho) {
     else i = 4;
     buckets[i][1].push(t);
   });
-  return buckets.filter(b => b[1].length).map(([title, items, cls]) => {
+  return buckets.filter(b => b[1].length || b[2] === 'today').map(([title, items, cls]) => {
+    if (cls === 'today' && !items.length)  // oddíl Dnes zůstává vždy, i prázdný
+      return `<section class="grp today"><h2>${title}</h2><p class="todaynone">${icon('check')}Na dnešek nejsou žádné úkoly.</p></section>`;
     if (cls === 'later') {  // vzdálené úkoly sbalené, rozbalí se klepnutím
       const open = !!ui.laterOpen;
       return `<section class="grp later ${open ? 'open' : ''}"><h2><button type="button" class="fold" data-action="later" aria-expanded="${open}">${title}<span class="count">${items.length}</span>${icon(open ? 'up' : 'down', 'fi')}</button></h2>
@@ -654,7 +655,7 @@ function viewSettings() {
     ${parent ? `<section class="card"><h3 class="ch">${icon('users')}Členové rodiny</h3>${S.members.map(x => `<div class="brow">${avatar(x, 'sm')}<span>${esc(x.name)}</span><small>${x.role === 'rodic' ? 'rodič' : 'dítě'}</small></div>`).join('')}
       <button class="btn ghost" data-action="family">Upravit členy a fotky</button></section>` : ''}
     ${S.mode === 'firebase' ? `<button class="btn ghost wide" data-action="logout">${icon('logout')}Odhlásit</button>` : ''}
-    <p class="hint center-t">Moje úkoly · verze 1.14</p>`;
+    <p class="hint center-t">Moje úkoly · verze 1.15</p>`;
 }
 
 // ---------- oprava: záznamy se starými (neexistujícími) členy, např. po novém zadání rodiny
@@ -1193,10 +1194,30 @@ function confirmModal(text, okLabel, onOk, danger) {
 }
 
 // ---------------------------------------------------------------- akce
-function completeTask(id, el) {
+function completeTask(id, el, opts = {}) {
   const t = (S.tasks || []).find(x => x.id === id);
   if (!t) return;
   const card = el && el.closest('.task');
+  // Úkol, který ještě není na řadě (termín / začátek rozmezí až v dalších dnech): potvrdit
+  if (!opts.confirmed && showAt(t) >= startOfDay(Date.now()) + DAY) {
+    const when = spanText(resolveTask(t).dueAt === t.dueAt ? t : { ...t, dueAt: resolveTask(t).dueAt });
+    const rot = isRecurring(t) && (t.rotation || []).length > 1;
+    if (rot) {
+      const i = t.rotation.indexOf(t.assigneeId);
+      const nxt = nameOf(t.rotation[(i + 1) % t.rotation.length]);
+      openModal(`<div class="confirm"><h2>${esc(t.title)}</h2><p>Úkol má termín ${esc(when)}${when.endsWith('.') ? '' : '.'} Jak splnění zaznamenat?</p></div>
+        <div class="choice">
+          <button class="btn primary wide" id="cExtra">Splněno dnes navíc<small>Termín zůstává, na řadě bude ${esc(nxt)}</small></button>
+          <button class="btn ghost wide" id="cAhead">Splněno předem<small>Za termín ${esc(when)}, úkol se posune na další termín</small></button>
+          <button class="btn ghost wide" data-action="close">Zrušit</button></div>`, (sheet) => {
+        sheet.querySelector('#cExtra').onclick = () => { closeModal(); completeTask(id, null, { confirmed: true, extra: true }); };
+        sheet.querySelector('#cAhead').onclick = () => { closeModal(); completeTask(id, null, { confirmed: true }); };
+      });
+    } else {
+      confirmModal(`Úkol „${t.title}“ má termín ${when}${when.endsWith('.') ? '' : '.'} Opravdu ho chceš označit jako splněný už dnes?`, 'Ano, splněno', () => completeTask(id, null, { confirmed: true }));
+    }
+    return;
+  }
   const ra0 = resolveTask(t).assigneeId;
   if (isGroup(ra0)) {
     // společný úkol: kdo se skutečně podílel
@@ -1212,23 +1233,23 @@ function completeTask(id, el) {
         const sel = [...sheet.querySelectorAll('#parts input:checked')].map(i => i.value);
         if (!sel.length) { sheet.querySelector('#partErr').textContent = 'Vyber aspoň jednoho, kdo úkol udělal.'; return; }
         closeModal();
-        doComplete(t, card, sel);
+        doComplete(t, card, sel, opts);
       };
     });
     return;
   }
-  doComplete(t, card, null);
+  doComplete(t, card, null, opts);
 }
 
-function doComplete(t, card, parts) {
+function doComplete(t, card, parts, opts = {}) {
   const run = () => {
     const meId = me().id;
-    const res = store.complete(t, meId, parts);
+    const res = store.complete(t, meId, parts, { extra: !!opts.extra });
     res.promise.catch(fail);
     const ra0 = resolveTask(t).assigneeId;
     const ra = parts && isGroup(ra0) ? makeGroup(groupIds(ra0).filter(id => parts.includes(id))) : ra0;
     const owner = ra === ANYONE ? meId : ra;
-    const late = Date.now() > resolveTask(t).dueAt;
+    const late = !opts.extra && Date.now() > resolveTask(t).dueAt;
     const net = (t.points || 0) - (late ? PENALTY_LATE : 0);
     const gk = groupIds(owner).filter(isChild);
     const pts = gk.length && (t.points || late) ? ` · ${gk.map(nameOne).join(' a ')} ${net >= 0 ? '+' : ''}${net} b.${late ? ' (pozdě)' : ''}${gk.length > 1 ? ' každý' : ''}` : '';

@@ -146,8 +146,8 @@ function createLocalStore(onChange) {
       emit();
     },
     async deleteTask(id) { data.tasks = data.tasks.filter(t => t.id !== id); emit(); },
-    complete(task, byId, participants) {
-      const { upd, completion } = completeLogic(task, byId, isChildIn(data.members), Date.now(), participants);
+    complete(task, byId, participants, opts) {
+      const { upd, completion } = completeLogic(task, byId, isChildIn(data.members), Date.now(), participants, opts);
       const id = uid();
       const i = data.tasks.findIndex(x => x.id === task.id);
       if (i >= 0) data.tasks[i] = { ...data.tasks[i], ...upd };
@@ -502,8 +502,8 @@ async function createFirebaseStore(cfg, onChange) {
       else await setDoc(doc(col('tasks')), { ...rest, createdAt: Date.now() });
     },
     async deleteTask(id) { await deleteDoc(doc(col('tasks'), id)); },
-    complete(task, byId, participants) {
-      const { upd, completion } = completeLogic(task, byId, isChildIn(state.members), Date.now(), participants);
+    complete(task, byId, participants, opts) {
+      const { upd, completion } = completeLogic(task, byId, isChildIn(state.members), Date.now(), participants, opts);
       const ref = doc(col('completions'));
       const b = writeBatch(db);
       b.update(doc(col('tasks'), task.id), upd);
